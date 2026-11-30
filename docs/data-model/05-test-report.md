@@ -257,6 +257,8 @@ echo garbage > "$DB"; rm -f "$DB-wal" "$DB-shm"
 
 ## 7. Verdict
 
+*(Superseded by §8: after the fix round the branch is ready to merge.)*
+
 **Ready to merge after M1 is fixed. No blockers.**
 
 - All 17 acceptance items pass as specified, both on the real data (read-only ingest of `~/.claude`, legacy threads restored with their anchors) and on a synthetic tree that covers the edge cases.
@@ -266,3 +268,63 @@ echo garbage > "$DB"; rm -f "$DB-wal" "$DB-shm"
 - Two or three instances coexist on one database without duplicates.
 
 M1 matters because it hits the recovery path, which is exactly where the archive must not fail: one unreadable export file stops the app from starting and then leads to silent loss of app threads on the next start. The minor findings can be fixed after the merge.
+
+---
+
+## 8. Re-verification after the fix round (2026-11-30, 19:54–19:58)
+
+I tested the current state of `feat/data-model` black-box, under the same rules as
+before. Only the permitted documents were read; for this round that meant their fix
+notes (03 "Fix round after the black-box test", 04 §2 and §4, the README). The
+environment was the same:
+
+- **Real data.** The pre-fix database `$S/real/home/forks.db`, which was created by the old code with `user_version 0`, was opened by the new code on port 8791. This tests the migration and the re-cleaning of rows ingested before the fix.
+- **Synthetic data.** A fresh synthetic tree (`$S/syn/claude`, regenerated) with a new home `$S/syn/home2`, my fake `claude` CLI, and port 8793.
+
+There were **no real `claude` runs** in this round, and all servers I started are
+stopped. The `app.py` window that was running at the start of the first round
+(pid 47926) was no longer running when I finished. None of my `kill` commands
+targeted it: every one used the pids I recorded at launch (25403, 24245, 89448,
+26395, 3325).
+
+| Item | Result | Evidence |
+|---|---|---|
+| **M1** newest export unreadable, older one valid, DB garbage, no backups | **PASS** | Synthetic: thread "post-legacy thread M1" created through `POST /api/fork` after the legacy import, then `POST /api/backup`, server stopped, `backups/` moved away, `export/app-20261201.json` = `{not json`, `forks.db` = garbage. On start, stderr shows `recovery: skipping unusable export …app-20261201.json: JSONDecodeError…` and the server comes up. `/api/health.recovery` → `state "fresh"`, `export_restore.export = …app-20261130.json`, `skipped` lists the bad file. Chips on `aaaa…` line 6 → `(6,1,'Legacy Q1') (6,2,'Legacy Q2') (6,3,'post-legacy thread M1')`, and its run row is back. |
+| M1 via `forks migrate` (same scenario) | **PASS** | exit **0**, the same warning on stderr, JSON `export_restore` from `app-20261130.json`. Afterwards the DB passes `quick_check`, `user_version 2`, 3 `app` forks, and the 3 prompts include "post-legacy thread M1". |
+| M1 interrupted rebuild | **PASS** | Seven trials of `forks migrate` on the garbage-DB, no-backup scenario, killed with `kill -9` after 0.15 to 0.9 s. At 0.15 s the garbage file was still in place (not yet moved). At 0.25 s and 0.35 s `forks.db` was **absent** and `forks.db.rebuild` was left behind; no half-built database had been put in place. Runs that finished had all 3 app forks. In every case the next `forks migrate` recovered all 3 app threads and removed the leftover `forks.db.rebuild`. |
+| **m1** terminal command | **PASS** | `POST /api/fork` (synthetic env, `CLAUDE_FORKS_CLAUDE_DIR` set) → `"command": "cd '$S/syn/proj' && CLAUDE_CONFIG_DIR='$S/syn/claude' claude --resume c8628386…"`. The assignment now comes after `cd … &&`, so it reaches `claude`. No terminal was launched. |
+| **m2** unclosed `<system-reminder>` | **PASS** | Real data, pre-fix rows: the first scan on the new code reported `search_maintenance.recleaned: 1`. Afterwards there are 0 `search_doc` rows containing `system-reminder`; `search?q=system-reminder` → `[]`; `task-notification` → `[]`; the `b7d6a489…` transcript JSON contains no `system-reminder`, and the UI transcript text does not either. Synthetic new row `"Reviewing PR 42 <system-reminder>unclosed hidden dingoword"` → rendered as `Reviewing PR 42`, `search?q=dingoword` → `[]`. Note: the real message on line 53 consisted *only* of the unclosed reminder, so it no longer renders at all. That matches 04 ("an unclosed tag hides the rest of that text"). |
+| **m3** slash-command first prompt | **PASS** | Synthetic session `9999…` (first prompt `/review` with args `PR 42 please check numbatword`) is listed with title `/review PR 42 please check numbatword`, `titleSource first_prompt`. `search?q=numbatword` and `q=review` each find it once as `kind: prompt`. Real data: the scan backfilled 28 commands. The `/clear`-only session `ea227933…` is now titled `/clear` but has 0 messages, so it stays unlisted, as 04 specifies. |
+| **m4** `app_runs_cost_usd` | **PASS** | Fork `f7a4707b…`: the transcript's `cost-state` totals are 0.0003797, 0.00074508, 0.00223518 and 0.00334216, so the per-run deltas sum to 0.00334216. `/api/costs` → `app_runs_cost_usd 0.00334216`, which equals `cumulative_cost_usd` (it was 0.00112478 before the fix, at two runs). Session `8943635e…` (runs at 0.00471558 and then 0.00508898 cumulative) → `app_runs_cost_usd 0.00508898`. |
+| **m5** `app.py --browser` SIGTERM | **PASS** | `BROWSER=true ./run.sh --browser` (pid 25403, port 51056), `kill -TERM` → the process exits, `app_instance.stopped_at = 2026-11-30T18:56:50.009Z`, and it is no longer listed among the live instances in `/api/health`. |
+| n1 `user_version` | **PASS** (partly verifiable) | Pre-fix DB: 0 → **2** after the new code applied `0002.command-titles` (`health.migrations = ['0001.baseline','0002.command-titles']`). A fresh DB → 2. "1 after 0001 only" cannot be observed from outside: both migrations always run together. |
+| n2 `index_tool_output` | **PASS** | Synthetic: `search?q=file1` (a tool result) → 0. `POST /api/settings {"index_tool_output":true}` → `search_maintenance.tool_output_added: 3`, and `q=file1` → 1 hit (`kind tool_output`, once although a fork copy holds it too). Setting it to `false` → `tool_output_removed: 3`, `q=file1` → 0, 0 `tool_output` docs, FTS `integrity-check` ok. |
+| n3 long titles capped | **PASS** | Real `/api/sessions`: maximum title length 160, ending in `…`; maximum `firstPrompt` 300. The sidebar shows titles of 160 and 155 characters. |
+| n4 "↑ Top" | **PASS** | UI, "GTM container ID lookup": scrollTop 21406 → **0** after "↑ Top", and 21537 after "↓ Latest". |
+| n5 "Default (your settings)" on a resumed session | **PASS, with a note** | Synthetic (fake CLI), `/api/continue` with `model: ""` on a resumed session. The argv carries `--model <settings model>`, `run.model_requested` stays NULL. After changing `settings.json` to `claude-sonnet-5-5` and rescanning, the argv is `--model claude-sonnet-5-5`. **Note:** the settings model comes from the *ingested* settings. Before that rescan, the next run still passed the old `haiku`, so a change to `settings.json` takes effect only after the next sweep (≤ 60 s) or `POST /api/ingest`. The model of a real response was not checked: it would need a real non-haiku run, and the re-verification brief allowed haiku only. |
+
+**Regression sanity (real data unless noted): all pass.**
+
+- **Item 2.**
+  - `/api/health` → `ok: true`, both FTS checks ok, 507 files ok, 0 duplicates, orphans or dangling parents.
+  - `PRAGMA integrity_check` → ok; the CLI FTS integrity checks exit 0.
+- **Item 3.** 99 sessions listed out of 100 files; the only unlisted one is the `/clear`-only `ea227933…`. `8c2944df` has depth 3.
+- **Item 4.** `70eaa110` chips `(74,1) (74,2) (380,1) (441,1) (441,2) (469,1)`; the UI chips are still numbered `1 2 1 1 2 1`.
+- **Item 9.** `NESTED-OK` → 2 hits; `GTM-53RWB5` → 4 distinct hits.
+- **Costs.** `8c2944df` → $2.1529 cumulative, $2.0974 inherited, $0.0556 own.
+- **Item 15.** 100 sessions, 0 mismatches.
+- **Settings.** `GET /api/settings` works; an unknown key → 400.
+- **Item 14 (synthetic, backup path).** `POST /api/backup`, garbage DB, start → `recovery.state "backup"`; all 3 threads back; `user_version 2`.
+- The rest of the checklist was not re-run.
+
+**New observations, none blocking:**
+- n5 above: the settings model is read from the last ingested `settings.json`.
+- A slash-command message still renders its raw `<command-message>/<command-name>/<command-args>` tags in the transcript. This is cosmetic; only titles and search clean them.
+
+### Updated verdict
+
+**Ready to merge.** Every finding from the first round (M1, m1 to m5) and every
+re-tested note is fixed and verified black-box. No regressions were found in
+recovery, search, session list, costs or settings, and there are no open blocker or
+major findings. The only caveats are a settings-model staleness of up to one sweep
+(≤ 60 s) and the items listed in §6 as not verifiable from outside.
