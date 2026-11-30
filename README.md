@@ -17,9 +17,22 @@ thread panel, anchored to the highlighted message as a 💬 chip. Follow-ups in
 the panel run `claude -p --resume` on the same fork, so the thread keeps its
 context. "Open thread in Warp" hands the same session to a terminal; the panel
 keeps tailing the transcript, so replies from the terminal show up too.
-Headless runs can use any tool your settings already allow; anything that
-needs a permission prompt is denied, so threads are best for questions rather
-than big edits (use "open in Warp" for those).
+Headless runs cannot show a permission prompt, so by default anything your
+settings do not already allow is denied (shell commands with variables are a
+common casualty). The **Perms** picker next to the model picker pre-approves
+tools for that reply:
+
+| Preset | What it passes | Use when |
+|---|---|---|
+| your settings | nothing | read-only questions |
+| auto | `--permission-mode auto` | the same classifier-based approval as interactive auto mode |
+| accept file edits | `--permission-mode acceptEdits` | edits are fine, shell still needs allow rules |
+| shell + edits + web | `acceptEdits` plus `--allowedTools Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch` | you want the thread to actually do work |
+| bypass all | `--dangerously-skip-permissions` | throwaway or sandboxed directories only |
+
+The choice is remembered per thread and as your default. A more permanent fix
+is an allow list in the project's `.claude/settings.json` (for example
+`Bash(*)`), which applies to every run in that directory.
 
 ## New sessions and continuing in the app
 
@@ -42,6 +55,17 @@ GFM mode (tables, nested lists, task lists, strikethrough, headings, quotes,
 links) and sanitised with DOMPurify. Both libraries are vendored in
 `static/vendor/` so the app works offline. Fork anchors are matched against
 the rendered text, so they survive the markdown transformation.
+
+## Images
+
+Paste a screenshot (⌘V) or drop an image file into any prompt box: the new
+thread form, the thread follow-up, the main composer or the new-session form.
+Thumbnails appear under the box and can be removed before sending. Images are
+sent as real image blocks: the backend switches that run to
+`--input-format stream-json` and writes the prompt plus images to stdin, which
+is the only headless path that carries images. They show inline in the thread
+afterwards (click to enlarge). Images only work with "answer in the app", not
+with the Warp/Terminal launch, which can only pass a text prompt.
 
 ## Model picker
 

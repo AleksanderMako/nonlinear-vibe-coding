@@ -149,6 +149,9 @@
   select { padding: 7px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 12px; outline: none; }
   select:focus { border-color: var(--cyan); }
   select.modelPick { max-width: 220px; }
+  select.permPick { max-width: 240px; }
+  .fork .footer .row, .composer .row { flex-wrap: wrap; }
+  .fork .footer .row select, .composer .row select { max-width: 170px; }
   .result { background: var(--bg); border: 1px solid var(--border); padding: 10px 12px; font-size: 12px; }
   .result code { display: block; white-space: pre-wrap; word-break: break-all; margin-top: 6px; color: var(--cyan); }
   .ok { color: var(--acid); } .err { color: #ff3b5c; }
@@ -162,6 +165,18 @@
   .fork .footer textarea { min-height: 70px; }
   .linkish { background: none; border: none; color: var(--cyan); cursor: pointer; font-size: 12px; padding: 0; font-family: "Share Tech Mono", monospace; }
   .linkish:hover { text-shadow: var(--glow-c); }
+
+  /* attachments */
+  .attach { display: flex; flex-wrap: wrap; gap: 6px; }
+  .attach:empty { display: none; }
+  .attach .th { position: relative; width: 64px; height: 64px; border: 1px solid var(--cyan); background: var(--bg); }
+  .attach .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .attach .th button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border: none; background: var(--magenta); color: #000; font-size: 11px; line-height: 18px; padding: 0; cursor: pointer; }
+  .msg img.att { max-width: 100%; max-height: 320px; display: block; margin: 6px 0; border: 1px solid var(--border); cursor: zoom-in; }
+  #lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.92); display: none; align-items: center; justify-content: center; cursor: zoom-out; }
+  #lightbox.show { display: flex; }
+  #lightbox img { max-width: 96vw; max-height: 96vh; }
+  textarea.dropping { border-color: var(--acid) !important; }
 
   /* composer */
   .composer { border-top: 1px solid var(--border); background: rgba(11,14,23,.9); backdrop-filter: blur(6px); padding: 10px 28px 12px; display: none; flex-direction: column; gap: 8px; }
@@ -199,9 +214,17 @@
       <div class="empty">Sessions are listed newest first. Open one, highlight any passage, then fork a new Claude session from that point. Or press + New to start from scratch.</div>
     </div>
     <div class="composer" id="composer">
-      <textarea id="continueText" placeholder="Continue this conversation… (⌘⏎)"></textarea>
+      <textarea id="continueText" placeholder="Continue this conversation… (⌘⏎) Paste or drop images."></textarea>
+      <div class="attach" id="continueTextAttach"></div>
       <div class="row">
         <button class="btn primary" id="continueBtn">Send</button>
+        <select id="continuePerm" class="permPick" title="Permissions for this reply">
+          <option value="">your settings</option>
+          <option value="auto">auto (classifier approves)</option>
+          <option value="edits">accept file edits</option>
+          <option value="tools">shell + edits + web</option>
+          <option value="bypass">bypass all</option>
+        </select>
         <select id="continueModel" class="modelPick">
           <option value="">Default (your settings)</option>
           <option value="fable">fable (latest)</option>
@@ -230,7 +253,8 @@
       </div>
       <div>
         <label>Your question</label>
-        <textarea id="question" placeholder="What do you want to ask about this part?"></textarea>
+        <textarea id="question" placeholder="What do you want to ask about this part? Paste or drop images."></textarea>
+        <div class="attach" id="questionAttach"></div>
         <div class="hint">⌘⏎ to ask. The new thread is a real Claude session that has the conversation up to and including the highlighted message.</div>
       </div>
       <div class="row">
@@ -246,6 +270,16 @@
           <option value="claude-opus-5-5">claude-opus-5-5</option>
           <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
           <option value="claude-haiku-5-5">claude-haiku-5-5</option>
+        </select>
+      </div>
+      <div class="row">
+        <label style="margin:0">Perms</label>
+        <select id="perm" class="permPick" style="flex:1">
+          <option value="">Permissions: your settings</option>
+          <option value="auto">Permissions: auto (classifier approves)</option>
+          <option value="edits">Permissions: accept file edits</option>
+          <option value="tools">Permissions: shell + edits + web</option>
+          <option value="bypass">Permissions: bypass all</option>
         </select>
       </div>
       <div class="row">
@@ -286,9 +320,20 @@
           <option value="claude-haiku-5-5">claude-haiku-5-5</option>
         </select>
       </div>
+      <div class="row">
+        <label style="margin:0">Perms</label>
+        <select id="rootPerm" class="permPick" style="flex:1">
+          <option value="">Permissions: your settings</option>
+          <option value="auto">Permissions: auto (classifier approves)</option>
+          <option value="edits">Permissions: accept file edits</option>
+          <option value="tools">Permissions: shell + edits + web</option>
+          <option value="bypass">Permissions: bypass all</option>
+        </select>
+      </div>
       <div>
         <label>First prompt</label>
-        <textarea id="rootPrompt" placeholder="What do you want to do? (⌘⏎)"></textarea>
+        <textarea id="rootPrompt" placeholder="What do you want to do? (⌘⏎) Paste or drop images."></textarea>
+        <div class="attach" id="rootPromptAttach"></div>
       </div>
       <div class="row">
         <button class="btn primary" id="rootGo">Start</button>
@@ -312,9 +357,17 @@
       <div class="result err" id="threadErr" style="display:none"></div>
     </div>
     <div class="footer" id="threadFooter" style="display:none">
-      <textarea id="followup" placeholder="Follow up in this thread… (⌘⏎)"></textarea>
+      <textarea id="followup" placeholder="Follow up in this thread… (⌘⏎) Paste or drop images."></textarea>
+      <div class="attach" id="followupAttach"></div>
       <div class="row">
         <button class="btn primary" id="sendFollowup">Send</button>
+        <select id="threadPerm" class="permPick" title="Permissions for this reply">
+          <option value="">your settings</option>
+          <option value="auto">auto (classifier approves)</option>
+          <option value="edits">accept file edits</option>
+          <option value="tools">shell + edits + web</option>
+          <option value="bypass">bypass all</option>
+        </select>
         <select id="threadModel" class="modelPick" title="Model for this reply">
           <option value="">Default (your settings)</option>
           <option value="fable">fable (latest)</option>
@@ -334,6 +387,7 @@
   </aside>
 </div>
 <button id="fab">Fork from here ↗</button>
+<div id="lightbox"><img alt=""></div>
 
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>
@@ -379,6 +433,7 @@ async function openSession(s) {
   t.style.scrollBehavior = 'auto'; t.scrollTop = t.scrollHeight; t.style.scrollBehavior = '';
   updateJump();
   setSelect($('#continueModel'), (s.fork && s.fork.model) || $('#model').value);
+  $('#continuePerm').value = (s.fork && s.fork.perm) || $('#perm').value;
   setComposer(data);
 }
 
@@ -480,6 +535,43 @@ function anchorSelection(msgEl, fork, n) {
   if (last) last.classList.add('last');
   return !!last;
 }
+// ------------------------------------------------------------ image attachments (paste / drop)
+const attachments = {};  // textarea id -> [{media_type, data, url}]
+function attachImages(taId, files) {
+  attachments[taId] = attachments[taId] || [];
+  [...files].filter(f => f.type.startsWith('image/')).forEach(f => {
+    const r = new FileReader();
+    r.onload = () => { const url = r.result; attachments[taId].push({ media_type: f.type, data: url.split(',')[1], url }); renderAttach(taId); };
+    r.readAsDataURL(f);
+  });
+}
+function renderAttach(taId) {
+  const box = $('#' + taId + 'Attach'); if (!box) return;
+  box.innerHTML = '';
+  (attachments[taId] || []).forEach((im, i) => {
+    const d = document.createElement('div'); d.className = 'th';
+    d.innerHTML = `<img src="${im.url}" alt=""><button title="Remove">×</button>`;
+    d.querySelector('button').onclick = () => { attachments[taId].splice(i, 1); renderAttach(taId); };
+    box.appendChild(d);
+  });
+}
+function takeImages(taId) {
+  const list = (attachments[taId] || []).map(({ media_type, data }) => ({ media_type, data }));
+  attachments[taId] = []; renderAttach(taId); return list;
+}
+['question', 'followup', 'continueText', 'rootPrompt'].forEach(id => {
+  const ta = $('#' + id); if (!ta) return;
+  ta.addEventListener('paste', e => {
+    const files = [...(e.clipboardData?.items || [])].filter(it => it.kind === 'file').map(it => it.getAsFile()).filter(Boolean);
+    if (files.length) { e.preventDefault(); attachImages(id, files); }
+  });
+  ta.addEventListener('dragover', e => { e.preventDefault(); ta.classList.add('dropping'); });
+  ta.addEventListener('dragleave', () => ta.classList.remove('dropping'));
+  ta.addEventListener('drop', e => { e.preventDefault(); ta.classList.remove('dropping'); if (e.dataTransfer?.files?.length) attachImages(id, e.dataTransfer.files); });
+});
+$('#lightbox').onclick = () => $('#lightbox').classList.remove('show');
+document.addEventListener('click', e => { if (e.target.matches('img.att')) { $('#lightbox img').src = e.target.src; $('#lightbox').classList.add('show'); } });
+
 // Hovering a chip or a marked passage lights up its counterpart.
 $('#transcript').addEventListener('mouseover', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, true); });
 $('#transcript').addEventListener('mouseout', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, false); });
@@ -497,6 +589,7 @@ function renderMessage(m, opts = {}) {
     else if (b.type === 'tool_use') html += `<div class="tool"><b>${esc(b.name)}</b> ${esc(b.summary)}</div>`;
     else if (b.type === 'tool_result') html += `<div class="tool${b.isError ? ' err' : ''}">↳ ${esc(b.text || '(empty result)')}</div>`;
     else if (b.type === 'thinking') html += `<details class="thinking"><summary>thinking</summary><div class="text">${esc(b.text)}</div></details>`;
+    else if (b.type === 'image') html += `<img class="att" src="${b.src}" alt="attached image">`;
   });
   d.innerHTML = html;
   return d;
@@ -567,7 +660,7 @@ $('#newBtn').onclick = () => {
   const dl = $('#dirList'); dl.innerHTML = '';
   [...new Set(state.sessions.map(s => s.cwd).filter(Boolean))].forEach(d => { const o = document.createElement('option'); o.value = d; dl.appendChild(o); });
   if (!$('#rootDir').value) $('#rootDir').value = (state.current && state.current.cwd) || (state.sessions[0] && state.sessions[0].cwd) || '';
-  setSelect($('#rootModel'), $('#model').value);
+  setSelect($('#rootModel'), $('#model').value); $('#rootPerm').value = $('#perm').value;
   $('#rootResult').style.display = 'none';
   $('#browseDir').style.display = window.pywebview ? '' : 'none';
   showMode('root'); $('#rootPrompt').focus();
@@ -581,11 +674,12 @@ $('#rootGo').onclick = async () => {
   const prompt = $('#rootPrompt').value.trim(), cwd = $('#rootDir').value.trim();
   if (!cwd) { $('#rootDir').focus(); return; }
   if (!prompt) { $('#rootPrompt').focus(); return; }
+  if ((attachments.rootPrompt || []).length && $('#rootLaunch').value !== 'inline') { $('#rootResult').style.display = ''; $('#rootResult').innerHTML = '<span class="err">Images only work with "answer in the app".</span>'; return; }
   const btn = $('#rootGo'); btn.disabled = true; btn.textContent = 'Starting…';
   const res = $('#rootResult'); res.style.display = ''; res.textContent = 'Starting session…';
   try {
     const r = await fetch('/api/new', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ cwd, prompt, model: $('#rootModel').value, launch: $('#rootLaunch').value }) });
+      body: JSON.stringify({ cwd, prompt, model: $('#rootModel').value, launch: $('#rootLaunch').value, perm: $('#rootPerm').value, images: takeImages('rootPrompt') }) });
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     $('#rootPrompt').value = '';
@@ -627,7 +721,7 @@ async function sendContinue() {
   const q = $('#continueText').value.trim(); if (!q || !state.current) return;
   $('#continueBtn').disabled = true;
   const r = await fetch('/api/continue', { method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ path: state.current.path, question: q, model: $('#continueModel').value }) });
+    body: JSON.stringify({ path: state.current.path, question: q, model: $('#continueModel').value, perm: $('#continuePerm').value, images: takeImages('continueText') }) });
   const out = await r.json();
   if (out.error) { setComposer({ running: false, error: out.error }); return; }
   $('#continueText').value = ''; setComposer({ running: true }); setTimeout(refreshCurrent, 800);
@@ -655,7 +749,7 @@ function openThread(id) {
   state.thread = id; state.threadRendered = '';
   $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = '';
   const f = state.forks.find(x => x.id === id);
-  if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); }
+  if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); $('#threadPerm').value = f.perm || $('#perm').value; }
   document.querySelectorAll('.chip, mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
   showMode('thread');
   pollThread(); state.poll = setInterval(pollThread, 1500);
@@ -684,7 +778,7 @@ async function pollThread() {
 async function sendFollowup() {
   const q = $('#followup').value.trim(); if (!q || !state.thread) return;
   $('#sendFollowup').disabled = true;
-  const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value }) });
+  const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value, perm: $('#threadPerm').value, images: takeImages('followup') }) });
   const out = await r.json();
   if (out.error) { $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
   $('#followup').value = ''; $('#typing').style.display = ''; pollThread();
@@ -705,6 +799,8 @@ function setSelect(sel, value) {
 }
 try { setSelect($('#model'), localStorage.getItem('forkui.model') || ''); } catch (e) {}
 $('#model').onchange = () => { try { localStorage.setItem('forkui.model', $('#model').value); } catch (e) {} };
+try { $('#perm').value = localStorage.getItem('forkui.perm') || ''; } catch (e) {}
+document.querySelectorAll('select.permPick').forEach(sel => sel.addEventListener('change', () => { try { localStorage.setItem('forkui.perm', sel.value); } catch (e) {} }));
 $('#threadModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#threadModel').value); } catch (e) {} };
 $('#launch').onchange = () => { $('#go').textContent = $('#launch').value === 'inline' ? 'Ask here' : 'Start session'; };
 $('#question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') $('#go').click(); });
@@ -712,11 +808,12 @@ $('#question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) &
 $('#go').onclick = async () => {
   const q = $('#question').value.trim();
   if (!q) { $('#question').focus(); return; }
+  if ((attachments.question || []).length && $('#launch').value !== 'inline') { $('#result').style.display = ''; $('#result').innerHTML = '<span class="err">Images only work with "answer in this panel".</span>'; return; }
   const btn = $('#go'); btn.disabled = true; btn.textContent = 'Forking…';
   const res = $('#result'); res.style.display = 'block'; res.innerHTML = 'Writing forked transcript…';
   try {
     const r = await fetch('/api/fork', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ path: state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset }) });
+      body: JSON.stringify({ path: state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     loadSessions();

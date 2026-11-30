@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, quote as urlquote
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(APP_DIR, "static")
@@ -24,6 +24,34 @@ PROJECTS_DIR = os.path.expanduser("~/.claude/projects")
 WARP_LAUNCH_DIR = os.path.expanduser("~/.warp/launch_configurations")
 
 SYSTEM_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+# Claude Code stores pasted images as files and records a marker in the user message.
+IMAGE_MARKER_RE = re.compile(r"\[Image(?: #\d+)?: source: ([^\]]+?\.(?:png|jpe?g|gif|webp))\]", re.I)
+IMAGE_DIRS = ("/private/tmp/claude-", "/tmp/claude-", os.path.expanduser("~/.claude/"))
+
+
+def is_servable_image(path):
+    real = os.path.realpath(path)
+    return (real.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp")) and os.path.isfile(real)
+            and any(real.startswith(os.path.realpath(d) if d.startswith("/private") or d.startswith("/tmp") else d) or real.startswith(d) for d in IMAGE_DIRS))
+
+
+def text_blocks_with_images(text):
+    """Split a user text into text blocks and image blocks for stored image markers."""
+    out, pos = [], 0
+    for m in IMAGE_MARKER_RE.finditer(text):
+        before = text[pos:m.start()].strip()
+        if before:
+            out.append({"type": "text", "text": before})
+        path = m.group(1).strip()
+        if is_servable_image(path):
+            out.append({"type": "image", "src": "/api/file?path=" + urlquote(path)})
+        else:
+            out.append({"type": "text", "text": m.group(0)})
+        pos = m.end()
+    rest = text[pos:].strip()
+    if rest:
+        out.append({"type": "text", "text": rest})
+    return out
 
 
 # ---------------------------------------------------------------- forks registry
@@ -206,7 +234,7 @@ def parse_session(path):
             if isinstance(content, str):
                 text = SYSTEM_REMINDER_RE.sub("", content).strip()
                 if text:
-                    blocks.append({"type": "text", "text": text})
+                    blocks.extend(text_blocks_with_images(text))
             elif isinstance(content, list):
                 for b in content:
                     if not isinstance(b, dict):
@@ -215,7 +243,7 @@ def parse_session(path):
                     if bt == "text":
                         text = SYSTEM_REMINDER_RE.sub("", b.get("text", "")).strip()
                         if text:
-                            blocks.append({"type": "text", "text": text})
+                            blocks.extend(text_blocks_with_images(text))
                     elif bt == "tool_use":
                         blocks.append({"type": "tool_use", "name": b.get("name", "?"),
                                        "summary": summarize_tool_input(b.get("name"), b.get("input"))})
@@ -226,7 +254,16 @@ def parse_session(path):
                                        "isError": bool(b.get("is_error"))})
                     elif bt == "thinking" and b.get("thinking"):
                         blocks.append({"type": "thinking", "text": b["thinking"][:600]})
+                    elif bt == "image":
+                        src = b.get("source", {})
+                        if src.get("type") == "base64" and src.get("data"):
+                            blocks.append({"type": "image", "src": f"data:{src.get('media_type', 'image/png')};base64,{src['data']}"})
             if not blocks:
+                continue
+            # Claude Code records a pasted image twice: inline in the prompt and as a marker-only meta
+            # message pointing at the saved file. Skip the marker copy when the image is already shown.
+            if (o.get("isMeta") and all(b["type"] == "image" for b in blocks) and messages
+                    and any(b["type"] == "image" for b in messages[-1]["blocks"])):
                 continue
             role = t
             if t == "user" and all(b["type"] == "tool_result" for b in blocks):
@@ -266,26 +303,68 @@ def is_running(fork_id):
 
 MODEL_RE = re.compile(r"^[A-Za-z0-9.\-_\[\]]{1,64}$")
 
+# Permission presets for headless runs. Headless claude cannot show a prompt, so anything your
+# settings do not already allow is denied unless one of these pre-approves it.
+PERMS = {
+    "": [],
+    "auto": ["--permission-mode", "auto"],
+    "edits": ["--permission-mode", "acceptEdits"],
+    "tools": ["--permission-mode", "acceptEdits", "--allowedTools", "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch"],
+    "bypass": ["--dangerously-skip-permissions"],
+}
 
-def run_inline(fork_id, cwd, prompt, model=None, new=False):
-    """Run claude headlessly on a session; the transcript file is the source of truth."""
+
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+IMAGE_MAX_B64 = 8 * 1024 * 1024
+
+
+def clean_images(images):
+    """Validate pasted images: [{media_type, data(base64)}]."""
+    out = []
+    for im in images or []:
+        mt, data = im.get("media_type"), im.get("data", "")
+        if mt not in IMAGE_TYPES:
+            raise ValueError(f"unsupported image type: {mt}")
+        if not data or len(data) > IMAGE_MAX_B64:
+            raise ValueError("image too large (8 MB base64 limit)")
+        out.append({"type": "image", "source": {"type": "base64", "media_type": mt, "data": data}})
+    return out
+
+
+def run_inline(fork_id, cwd, prompt, model=None, new=False, perm="", images=None):
+    """Run claude headlessly on a session; the transcript file is the source of truth.
+
+    Text-only prompts go on the command line. With images, the prompt is sent as a
+    stream-json user message on stdin, which is the only headless path that carries image blocks.
+    """
     if is_running(fork_id):
         raise RuntimeError("a run is already in progress for this session")
+    if perm not in PERMS:
+        raise ValueError("unknown permission preset")
+    image_blocks = clean_images(images)
     cmd = [find_claude(), "-p", "--session-id" if new else "--resume", fork_id]
     if model:
         if not MODEL_RE.match(model):
             raise ValueError("invalid model name")
         cmd += ["--model", model]
-    cmd.append(prompt)
+    cmd += PERMS[perm]
+    stdin_payload = None
+    if image_blocks:
+        cmd += ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        stdin_payload = json.dumps({"type": "user", "message": {"role": "user",
+                                    "content": [{"type": "text", "text": prompt}] + image_blocks}}) + "\n"
+    else:
+        cmd += ["--", prompt]  # '--' keeps the prompt from being read as a value of a list-valued flag
     env = dict(os.environ)
     env["PATH"] = os.path.dirname(cmd[0]) + os.pathsep + env.get("PATH", "")
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env,
+                            stdin=subprocess.PIPE if stdin_payload else subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     entry = {"proc": proc, "stdout": "", "stderr": "", "started": time.time()}
     PROCS[fork_id] = entry
 
     def wait():
-        out, err = proc.communicate()
+        out, err = proc.communicate(stdin_payload)
         entry["stdout"], entry["stderr"] = out, err
 
     threading.Thread(target=wait, daemon=True).start()
@@ -319,7 +398,7 @@ def project_dir_for(cwd):
     return os.path.join(PROJECTS_DIR, re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(cwd)))
 
 
-def new_session(cwd, prompt, model, launch):
+def new_session(cwd, prompt, model, launch, perm="", images=None):
     cwd = os.path.expanduser(cwd.strip())
     if not os.path.isdir(cwd):
         raise ValueError(f"not a directory: {cwd}")
@@ -328,12 +407,12 @@ def new_session(cwd, prompt, model, launch):
     path = os.path.join(project_dir_for(cwd), new_id + ".jsonl")
     forks = load_forks()
     forks[new_id] = {"root": True, "source": None, "path": path, "cwd": cwd, "line": -1,
-                     "selection": "", "question": prompt[:1000], "model": model or None, "created": time.time()}
+                     "selection": "", "question": prompt[:1000], "model": model or None, "perm": perm or None, "created": time.time()}
     save_forks(forks)
     launched = None
     command = None
     if launch == "inline":
-        run_inline(new_id, cwd, prompt, model, new=True)
+        run_inline(new_id, cwd, prompt, model, new=True, perm=perm, images=images)
         launched = "inline"
     else:
         os.makedirs(PROMPTS_DIR, exist_ok=True)
@@ -367,14 +446,16 @@ def build_prompt(selection, question, role):
     )
 
 
-def set_fork_model(fork_id, model):
+def set_fork_model(fork_id, model, perm=None):
     forks = load_forks()
     if fork_id in forks:
         forks[fork_id]["model"] = model or None
+        if perm is not None:
+            forks[fork_id]["perm"] = perm or None
         save_forks(forks)
 
 
-def fork_session(src_path, cut_line, selection, question, role, launch, model=None, offset=None):
+def fork_session(src_path, cut_line, selection, question, role, launch, model=None, offset=None, perm="", images=None):
     with open(src_path) as f:
         lines = f.read().splitlines()
     if cut_line < 0 or cut_line >= len(lines):
@@ -422,13 +503,14 @@ def fork_session(src_path, cut_line, selection, question, role, launch, model=No
         "offset": offset if isinstance(offset, int) else None,
         "question": question[:1000],
         "model": model or None,
+        "perm": perm or None,
         "created": time.time(),
     }
     save_forks(forks)
 
     launched = None
     if launch == "inline":
-        run_inline(new_id, cwd, prompt, model)
+        run_inline(new_id, cwd, prompt, model, perm=perm, images=images)
         launched = "inline"
     elif launch == "warp":
         launched = launch_warp(new_id, cwd, command)
@@ -513,6 +595,22 @@ class Handler(SimpleHTTPRequestHandler):
                 data["forks"] = [dict(f, id=fid) for fid, f in load_forks().items() if f.get("source") == sid]
                 data["forks"].sort(key=lambda f: f.get("created", 0))
                 return self.send_json(data)
+            if u.path == "/api/file":
+                path = q.get("path", [""])[0]
+                if not is_servable_image(path):
+                    return self.send_json({"error": "not found"}, 404)
+                real = os.path.realpath(path)
+                ext = real.rsplit(".", 1)[-1].lower()
+                ctype = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}[ext]
+                with open(real, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=3600")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if u.path == "/api/thread":
                 return self.send_json(thread_state(q.get("id", [""])[0]))
         except Exception as e:  # prototype: surface errors to the UI
@@ -533,27 +631,30 @@ class Handler(SimpleHTTPRequestHandler):
                 res = fork_session(path, int(body["line"]), body.get("selection", ""),
                                    body.get("question", ""), body.get("role", "assistant"),
                                    body.get("launch", "inline"), body.get("model") or None,
-                                   body.get("offset"))
+                                   body.get("offset"), body.get("perm") or "", body.get("images"))
                 return self.send_json(res)
             if u.path == "/api/new":
                 return self.send_json(new_session(body.get("cwd", ""), body.get("prompt", "").strip(),
-                                                  body.get("model") or None, body.get("launch", "inline")))
+                                                  body.get("model") or None, body.get("launch", "inline"),
+                                                  body.get("perm") or "", body.get("images")))
             if u.path == "/api/continue":
                 path = body.get("path", "")
                 if not is_session_path(path):
                     return self.send_json({"error": "bad path"}, 400)
                 sid = os.path.basename(path)[:-6]
                 model = body.get("model") or None
-                run_inline(sid, session_cwd(path), body.get("question", "").strip(), model)
-                set_fork_model(sid, model)
+                perm = body.get("perm") or ""
+                run_inline(sid, session_cwd(path), body.get("question", "").strip(), model, perm=perm, images=body.get("images"))
+                set_fork_model(sid, model, perm)
                 return self.send_json({"ok": True})
             if u.path == "/api/thread/ask":
                 f = load_forks().get(body.get("id", ""))
                 if not f:
                     return self.send_json({"error": "unknown fork"}, 404)
                 model = body.get("model") or None
-                run_inline(body["id"], f["cwd"], body.get("question", "").strip(), model)
-                set_fork_model(body["id"], model)
+                perm = body.get("perm") or ""
+                run_inline(body["id"], f["cwd"], body.get("question", "").strip(), model, perm=perm, images=body.get("images"))
+                set_fork_model(body["id"], model, perm)
                 return self.send_json({"ok": True})
             if u.path == "/api/thread/open":
                 f = load_forks().get(body.get("id", ""))
