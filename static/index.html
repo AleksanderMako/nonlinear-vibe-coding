@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Session Forks</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #161920; --panel2: #1c2029; --border: #262b36;
+    --text: #e6e8ee; --muted: #8b93a7; --accent: #d97757; --accent2: #6ea8fe;
+    --user: #1f2a3d; --assistant: #1a1e26; --sel: rgba(217,119,87,.35);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif; }
+  ::selection { background: var(--sel); }
+  .app { display: grid; grid-template-columns: 320px 1fr 0px; height: 100vh; transition: grid-template-columns .2s; }
+  .app.forking { grid-template-columns: 320px 1fr 420px; }
+
+  /* sessions */
+  .sidebar { border-right: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .sidebar header { padding: 14px 14px 10px; border-bottom: 1px solid var(--border); }
+  .sidebar h1 { font-size: 14px; margin: 0 0 10px; letter-spacing: .02em; color: var(--muted); text-transform: uppercase; display: flex; align-items: center; justify-content: space-between; }
+  .sidebar h1 .btn { padding: 4px 10px; font-size: 12px; text-transform: none; letter-spacing: 0; }
+  .fork input[type=text] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; outline: none; }
+  .fork input[type=text]:focus { border-color: var(--accent2); }
+  .composer { border-top: 1px solid var(--border); background: var(--panel); padding: 10px 28px 12px; display: none; flex-direction: column; gap: 8px; }
+  .composer.show { display: flex; }
+  .composer textarea { width: 100%; max-width: 900px; margin: 0 auto; min-height: 60px; resize: vertical; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; outline: none; }
+  .composer textarea:focus { border-color: var(--accent2); }
+  .composer .row { max-width: 900px; width: 100%; margin: 0 auto; }
+  .status { color: var(--muted); font-size: 12px; }
+  .status.err { color: #ff7b7b; white-space: pre-wrap; }
+  .sidebar input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); outline: none; }
+  .sidebar input:focus { border-color: var(--accent2); }
+  .list { overflow-y: auto; flex: 1; }
+  .item { padding: 10px 14px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .item:hover { background: var(--panel2); }
+  .item.active { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+  .item .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .sub { color: var(--muted); font-size: 12px; display: flex; gap: 8px; margin-top: 2px; }
+  .item .sub .proj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; }
+
+  /* transcript */
+  .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+  .main header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; align-items: center; gap: 12px; }
+  .main header .t { font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .main header .m { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .transcript { overflow-y: auto; flex: 1; padding: 20px 28px 120px; scroll-behavior: smooth; }
+  .empty { color: var(--muted); text-align: center; margin-top: 30vh; }
+  .msg { max-width: 900px; margin: 0 auto 14px; border-radius: 12px; padding: 12px 16px; border: 1px solid var(--border); position: relative; }
+  .msg.user { background: var(--user); }
+  .msg.assistant { background: var(--assistant); }
+  .msg.tool { background: transparent; border-style: dashed; padding: 8px 16px; }
+  .msg.tool .role { color: var(--muted); }
+  .msg .role { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .msg.user .role { color: var(--accent2); }
+  .msg.assistant .role { color: var(--accent); }
+  .msg .role .model { color: var(--muted); font-weight: 400; text-transform: none; letter-spacing: 0; margin-left: 8px; }
+  select.modelPick { max-width: 220px; }
+  .msg .text { white-space: pre-wrap; word-break: break-word; }
+  .msg .text p { margin: 0 0 .7em; }
+  .msg .text p:last-child { margin-bottom: 0; }
+  .msg .text h3, .msg .text h4, .msg .text h5, .msg .text h6 { margin: .9em 0 .4em; font-size: 15px; }
+  .msg .text code { background: rgba(255,255,255,.07); padding: 1px 4px; border-radius: 4px; font-size: 12.5px; }
+  .msg .text pre { background: #0b0d11; border: 1px solid var(--border); padding: 10px 12px; border-radius: 8px; overflow-x: auto; white-space: pre; font-size: 12.5px; }
+  .msg .text pre code { background: none; padding: 0; }
+  .tool { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); background: rgba(255,255,255,.03); border: 1px dashed var(--border); border-radius: 8px; padding: 6px 10px; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
+  .tool b { color: var(--text); }
+  .tool.err { border-color: #a33; }
+  details.thinking summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+  details.thinking .text { color: var(--muted); font-size: 13px; font-style: italic; }
+  .msg.cut { outline: 2px solid var(--accent); }
+  .threads { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { border: 1px solid var(--accent); background: rgba(217,119,87,.12); color: var(--text); border-radius: 14px; padding: 3px 10px; font-size: 12px; cursor: pointer; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip:hover, .chip.active { background: rgba(217,119,87,.3); }
+  .chip.running::before { content: "● "; color: #7bd88f; }
+
+  /* thread view */
+  .thread { display: flex; flex-direction: column; gap: 10px; }
+  .thread .msg { max-width: none; margin: 0; padding: 10px 12px; font-size: 13px; }
+  .thread .msg .text pre { font-size: 12px; }
+  .typing { color: var(--muted); font-size: 12px; padding: 4px 2px; }
+  .typing::after { content: "…"; animation: dots 1.2s steps(3, end) infinite; }
+  @keyframes dots { 0% { content: ""; } 33% { content: "."; } 66% { content: ".."; } 100% { content: "..."; } }
+  .fork .footer { border-top: 1px solid var(--border); padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .fork .footer textarea { min-height: 70px; }
+  .linkish { background: none; border: none; color: var(--accent2); cursor: pointer; font-size: 12px; padding: 0; }
+  .msg.after { opacity: .35; }
+
+  /* jump buttons */
+  .main { position: relative; }
+  .jump { position: absolute; right: 24px; z-index: 10; display: none; background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 20px; padding: 6px 14px; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+  .jump:hover { border-color: var(--accent2); }
+  .jump.show { display: block; }
+  #jumpBottom { bottom: 150px; }
+  #jumpTop { top: 60px; }
+
+  /* floating fork button */
+  #fab { position: fixed; display: none; z-index: 20; background: var(--accent); color: #fff; border: none; border-radius: 8px; padding: 6px 12px; font-weight: 600; cursor: pointer; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
+  #fab:hover { filter: brightness(1.1); }
+
+  /* fork panel */
+  .fork { border-left: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .fork header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; }
+  .fork header b { flex: 1; }
+  .fork header button { background: none; border: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+  .fork .body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+  .fork label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: block; margin-bottom: 4px; }
+  .quote { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--bg); border-radius: 0 8px 8px 0; white-space: pre-wrap; max-height: 180px; overflow-y: auto; font-size: 13px; }
+  .fork textarea { width: 100%; min-height: 140px; resize: vertical; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; outline: none; }
+  .fork textarea:focus { border-color: var(--accent2); }
+  .fork .hint { color: var(--muted); font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .btn { padding: 9px 14px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  select { padding: 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); }
+  .result { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+  .result code { display: block; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, Menlo, monospace; margin-top: 6px; color: var(--accent2); }
+  .ok { color: #7bd88f; } .err { color: #ff7b7b; }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <header>
+      <h1>Sessions <button class="btn" id="newBtn" title="Start a new session">+ New</button></h1>
+      <input id="search" placeholder="Filter by title or project…" autocomplete="off">
+    </header>
+    <div class="list" id="list"></div>
+  </aside>
+
+  <section class="main">
+    <header>
+      <div class="t" id="title">Pick a session</div>
+      <div class="m" id="meta"></div>
+    </header>
+    <button class="jump" id="jumpTop" title="Jump to first message">↑ Top</button>
+    <button class="jump" id="jumpBottom" title="Jump to latest message">↓ Latest</button>
+    <div class="transcript" id="transcript">
+      <div class="empty">Sessions are listed newest first. Open one, highlight any passage, then fork a new Claude session from that point. Or press + New to start from scratch.</div>
+    </div>
+    <div class="composer" id="composer">
+      <textarea id="continueText" placeholder="Continue this conversation… (⌘⏎)"></textarea>
+      <div class="row">
+        <button class="btn primary" id="continueBtn">Send</button>
+        <select id="continueModel" class="modelPick">
+          <option value="">Default (your settings)</option>
+          <option value="fable">fable (latest)</option>
+          <option value="opus">opus (latest)</option>
+          <option value="sonnet">sonnet (latest)</option>
+          <option value="haiku">haiku (latest)</option>
+          <option value="claude-fable-5-2">claude-fable-5-2</option>
+          <option value="claude-fable-5-1">claude-fable-5-1</option>
+          <option value="claude-opus-5-5">claude-opus-5-5</option>
+          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
+          <option value="claude-haiku-5-5">claude-haiku-5-5</option>
+        </select>
+        <span class="status" id="continueStatus"></span>
+      </div>
+    </div>
+  </section>
+
+  <aside class="fork" id="forkPanel">
+    <header><b id="panelTitle">Fork from here</b><button id="closeFork" title="Close">×</button></header>
+
+    <!-- mode: new fork -->
+    <div class="body" id="newMode">
+      <div>
+        <label>Highlighted passage</label>
+        <div class="quote" id="quote"></div>
+      </div>
+      <div>
+        <label>Your question</label>
+        <textarea id="question" placeholder="What do you want to ask about this part?"></textarea>
+        <div class="hint">⌘⏎ to ask. The new thread is a real Claude session that has the conversation up to and including the highlighted message.</div>
+      </div>
+      <div class="row">
+        <label style="margin:0">Model</label>
+        <select id="model" class="modelPick" style="flex:1">
+          <option value="">Default (your settings)</option>
+          <option value="fable">fable (latest)</option>
+          <option value="opus">opus (latest)</option>
+          <option value="sonnet">sonnet (latest)</option>
+          <option value="haiku">haiku (latest)</option>
+          <option value="claude-fable-5-2">claude-fable-5-2</option>
+          <option value="claude-fable-5-1">claude-fable-5-1</option>
+          <option value="claude-opus-5-5">claude-opus-5-5</option>
+          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
+          <option value="claude-haiku-5-5">claude-haiku-5-5</option>
+        </select>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="go">Ask here</button>
+        <select id="launch">
+          <option value="inline">answer in this panel</option>
+          <option value="warp">open in Warp</option>
+          <option value="terminal">open in Terminal.app</option>
+          <option value="none">just create</option>
+        </select>
+      </div>
+      <div class="result" id="result" style="display:none"></div>
+    </div>
+
+    <!-- mode: new session from scratch -->
+    <div class="body" id="rootMode" style="display:none">
+      <div>
+        <label>Directory</label>
+        <div class="row">
+          <input type="text" id="rootDir" list="dirList" placeholder="/path/to/project" style="flex:1">
+          <button class="btn" id="browseDir" title="Choose a folder">Browse…</button>
+        </div>
+        <datalist id="dirList"></datalist>
+        <div class="hint">Claude runs here. Project CLAUDE.md, settings and permissions of that directory apply.</div>
+      </div>
+      <div class="row">
+        <label style="margin:0">Model</label>
+        <select id="rootModel" class="modelPick" style="flex:1">
+          <option value="">Default (your settings)</option>
+          <option value="fable">fable (latest)</option>
+          <option value="opus">opus (latest)</option>
+          <option value="sonnet">sonnet (latest)</option>
+          <option value="haiku">haiku (latest)</option>
+          <option value="claude-fable-5-2">claude-fable-5-2</option>
+          <option value="claude-fable-5-1">claude-fable-5-1</option>
+          <option value="claude-opus-5-5">claude-opus-5-5</option>
+          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
+          <option value="claude-haiku-5-5">claude-haiku-5-5</option>
+        </select>
+      </div>
+      <div>
+        <label>First prompt</label>
+        <textarea id="rootPrompt" placeholder="What do you want to do? (⌘⏎)"></textarea>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="rootGo">Start</button>
+        <select id="rootLaunch">
+          <option value="inline">answer in the app</option>
+          <option value="warp">open in Warp</option>
+          <option value="terminal">open in Terminal.app</option>
+        </select>
+      </div>
+      <div class="result" id="rootResult" style="display:none"></div>
+    </div>
+
+    <!-- mode: existing thread -->
+    <div class="body" id="threadMode" style="display:none">
+      <div>
+        <label>Thread on</label>
+        <div class="quote" id="threadQuote"></div>
+      </div>
+      <div class="thread" id="threadMsgs"></div>
+      <div class="typing" id="typing" style="display:none">Claude is working</div>
+      <div class="result err" id="threadErr" style="display:none"></div>
+    </div>
+    <div class="footer" id="threadFooter" style="display:none">
+      <textarea id="followup" placeholder="Follow up in this thread… (⌘⏎)"></textarea>
+      <div class="row">
+        <button class="btn primary" id="sendFollowup">Send</button>
+        <select id="threadModel" class="modelPick" title="Model for this reply">
+          <option value="">Default (your settings)</option>
+          <option value="fable">fable (latest)</option>
+          <option value="opus">opus (latest)</option>
+          <option value="sonnet">sonnet (latest)</option>
+          <option value="haiku">haiku (latest)</option>
+          <option value="claude-fable-5-2">claude-fable-5-2</option>
+          <option value="claude-fable-5-1">claude-fable-5-1</option>
+          <option value="claude-opus-5-5">claude-opus-5-5</option>
+          <option value="claude-sonnet-5-5">claude-sonnet-5-5</option>
+          <option value="claude-haiku-5-5">claude-haiku-5-5</option>
+        </select>
+        <span style="flex:1"></span>
+        <button class="linkish" id="openWarp">Open thread in Warp ↗</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<button id="fab">Fork from here ↗</button>
+
+<script>
+const $ = s => document.querySelector(s);
+const state = { sessions: [], current: null, data: null, cut: null, selection: '', forks: [], thread: null, poll: null };
+
+// ------------------------------------------------------------ sessions list
+async function loadSessions() {
+  const r = await fetch('/api/sessions'); state.sessions = await r.json(); renderList();
+}
+function fmtTime(t) {
+  const d = new Date(t * 1000), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+                 : d.toLocaleDateString([], {month: 'short', day: 'numeric'}) + ' ' + d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+}
+function renderList() {
+  const q = $('#search').value.toLowerCase();
+  const el = $('#list'); el.innerHTML = '';
+  state.sessions.filter(s => !q || (s.title + ' ' + s.project + ' ' + s.firstPrompt).toLowerCase().includes(q)).forEach(s => {
+    const d = document.createElement('div');
+    d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '');
+    d.innerHTML = `<div class="title">${s.fork && !s.fork.root ? '<span class="badge">fork</span> ' : ''}${esc(s.title)}</div>
+      <div class="sub"><span>${fmtTime(s.mtime)}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${s.messageCount ? `<span>${s.messageCount} msgs</span>` : ''}</div>`;
+    d.onclick = () => openSession(s);
+    el.appendChild(d);
+  });
+}
+$('#search').oninput = renderList;
+
+// ------------------------------------------------------------ transcript
+async function openSession(s) {
+  state.current = s; closeFork(); renderList();
+  $('#title').textContent = s.title; $('#meta').textContent = 'loading…';
+  const r = await fetch('/api/session?path=' + encodeURIComponent(s.path));
+  const data = await r.json();
+  if (data.error) { $('#transcript').innerHTML = `<div class="empty err">${esc(data.error)}</div>`; return; }
+  if (state.mainPoll) { clearInterval(state.mainPoll); state.mainPoll = null; }
+  state.data = data;
+  renderTranscript(data);
+  const t = $('#transcript');
+  t.style.scrollBehavior = 'auto'; t.scrollTop = t.scrollHeight; t.style.scrollBehavior = '';
+  updateJump();
+  setSelect($('#continueModel'), (s.fork && s.fork.model) || $('#model').value);
+  setComposer(data);
+}
+
+function renderTranscript(data) {
+  if (data.meta.title) $('#title').textContent = data.meta.title;
+  $('#meta').textContent = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
+  state.forks = data.forks || [];
+  const t = $('#transcript'); t.innerHTML = '';
+  data.messages.forEach(m => {
+    const d = renderMessage(m);
+    const threads = state.forks.filter(f => f.line === m.line);
+    if (threads.length) {
+      const wrap = document.createElement('div'); wrap.className = 'threads';
+      threads.forEach(f => {
+        const c = document.createElement('button'); c.className = 'chip'; c.dataset.fork = f.id;
+        c.title = f.selection; c.textContent = '💬 ' + (f.question || f.selection.slice(0, 60));
+        c.onclick = e => { e.stopPropagation(); openThread(f.id); };
+        wrap.appendChild(c);
+      });
+      d.appendChild(wrap);
+    }
+    t.appendChild(d);
+  });
+  if (state.thread) { const f = state.forks.find(x => x.id === state.thread); if (f) markCut(f.line); }
+}
+
+function updateJump() {
+  const t = $('#transcript');
+  const fromBottom = t.scrollHeight - t.scrollTop - t.clientHeight;
+  $('#jumpBottom').classList.toggle('show', fromBottom > 400);
+  $('#jumpTop').classList.toggle('show', t.scrollTop > 400);
+}
+$('#transcript').addEventListener('scroll', updateJump, { passive: true });
+$('#jumpBottom').onclick = () => { const t = $('#transcript'); t.scrollTop = t.scrollHeight; };
+$('#jumpTop').onclick = () => { $('#transcript').scrollTop = 0; };
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+  if (e.key === 'End') $('#jumpBottom').click();
+  if (e.key === 'Home') $('#jumpTop').click();
+});
+
+function renderMessage(m, opts = {}) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + m.role; d.dataset.line = m.line; d.dataset.role = m.role;
+  const ts = m.ts ? new Date(m.ts).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
+  const who = m.role === 'user' ? 'You' : m.role === 'tool' ? 'Tool result' : 'Claude';
+  const model = m.model && m.model !== '<synthetic>' ? `<span class="model">${esc(m.model)}</span>` : '';
+  let html = `<div class="role"><span>${who}${model}</span><span>${ts}</span></div>`;
+  m.blocks.forEach(b => {
+    if (b.type === 'text') html += `<div class="text">${md(opts.stripPreamble ? stripPreamble(b.text) : b.text)}</div>`;
+    else if (b.type === 'tool_use') html += `<div class="tool"><b>${esc(b.name)}</b> ${esc(b.summary)}</div>`;
+    else if (b.type === 'tool_result') html += `<div class="tool${b.isError ? ' err' : ''}">↳ ${esc(b.text || '(empty result)')}</div>`;
+    else if (b.type === 'thinking') html += `<details class="thinking"><summary>thinking</summary><div class="text">${esc(b.text)}</div></details>`;
+  });
+  d.innerHTML = html;
+  return d;
+}
+// The first prompt of a thread quotes the passage; in the thread view show only the question.
+function stripPreamble(text) {
+  if (!text.startsWith("I'm picking this conversation up")) return text;
+  const lines = text.split('\n'); let i = lines.length - 1;
+  while (i > 0 && !lines[i].startsWith('> ')) i--;
+  return lines.slice(i + 1).join('\n').trim() || text;
+}
+
+// Minimal markdown: fenced code, inline code, bold, paragraphs.
+function md(src) {
+  const parts = src.split(/```/);
+  return parts.map((p, i) => {
+    if (i % 2 === 1) { const nl = p.indexOf('\n'); const body = nl >= 0 ? p.slice(nl + 1) : p; return `<pre><code>${esc(body.replace(/\n$/, ''))}</code></pre>`; }
+    return p.split(/\n{2,}/).filter(x => x.trim()).map(para => {
+      const inline = esc(para).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+      const h = /^(#{1,4})\s+(.+)$/.exec(para.trim());
+      if (h && !para.trim().includes('\n')) return `<h${h[1].length + 2}>${inline.replace(/^#+\s+/, '')}</h${h[1].length + 2}>`;
+      return `<p>${inline}</p>`;
+    }).join('');
+  }).join('');
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
+
+// ------------------------------------------------------------ selection → fork
+const fab = $('#fab');
+document.addEventListener('mouseup', e => {
+  if (e.target === fab) return;
+  setTimeout(() => {
+    const sel = window.getSelection();
+    const text = sel ? sel.toString().trim() : '';
+    if (!text || !sel.rangeCount) { fab.style.display = 'none'; return; }
+    const node = sel.getRangeAt(0).commonAncestorContainer;
+    const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('.msg');
+    if (!msgEl) { fab.style.display = 'none'; return; }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    state.pending = { line: +msgEl.dataset.line, role: msgEl.dataset.role, text };
+    fab.style.left = Math.min(rect.left + rect.width / 2 - 60, window.innerWidth - 160) + 'px';
+    fab.style.top = (rect.top - 38 < 60 ? rect.bottom + 8 : rect.top - 38) + 'px';
+    fab.style.display = 'block';
+  }, 0);
+});
+fab.onclick = () => { if (state.pending) startFork(state.pending); fab.style.display = 'none'; };
+
+function markCut(line) {
+  document.querySelectorAll('#transcript .msg').forEach(m => {
+    const l = +m.dataset.line; m.classList.toggle('cut', l === line); m.classList.toggle('after', l > line);
+  });
+}
+function showMode(mode) {
+  $('#newMode').style.display = mode === 'new' ? '' : 'none';
+  $('#rootMode').style.display = mode === 'root' ? '' : 'none';
+  $('#threadMode').style.display = mode === 'thread' ? '' : 'none';
+  $('#threadFooter').style.display = mode === 'thread' ? '' : 'none';
+  $('#panelTitle').textContent = mode === 'new' ? 'Fork from here' : mode === 'root' ? 'New session' : 'Thread';
+  $('#app').classList.add('forking');
+}
+
+// ------------------------------------------------------------ new session from scratch
+$('#newBtn').onclick = () => {
+  stopPolling();
+  const dl = $('#dirList'); dl.innerHTML = '';
+  [...new Set(state.sessions.map(s => s.cwd).filter(Boolean))].forEach(d => { const o = document.createElement('option'); o.value = d; dl.appendChild(o); });
+  if (!$('#rootDir').value) $('#rootDir').value = (state.current && state.current.cwd) || (state.sessions[0] && state.sessions[0].cwd) || '';
+  setSelect($('#rootModel'), $('#model').value);
+  $('#rootResult').style.display = 'none';
+  $('#browseDir').style.display = window.pywebview ? '' : 'none';
+  showMode('root'); $('#rootPrompt').focus();
+};
+$('#browseDir').onclick = async () => {
+  try { const d = await window.pywebview.api.pick_folder($('#rootDir').value); if (d) $('#rootDir').value = d; }
+  catch (e) { $('#rootResult').style.display = ''; $('#rootResult').innerHTML = `<span class="err">${esc(e.message || e)}</span>`; }
+};
+$('#rootPrompt').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') $('#rootGo').click(); });
+$('#rootGo').onclick = async () => {
+  const prompt = $('#rootPrompt').value.trim(), cwd = $('#rootDir').value.trim();
+  if (!cwd) { $('#rootDir').focus(); return; }
+  if (!prompt) { $('#rootPrompt').focus(); return; }
+  const btn = $('#rootGo'); btn.disabled = true; btn.textContent = 'Starting…';
+  const res = $('#rootResult'); res.style.display = ''; res.textContent = 'Starting session…';
+  try {
+    const r = await fetch('/api/new', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ cwd, prompt, model: $('#rootModel').value, launch: $('#rootLaunch').value }) });
+    const out = await r.json();
+    if (out.error) throw new Error(out.error);
+    $('#rootPrompt').value = '';
+    res.innerHTML = `<span class="ok">✓ Session ${out.id.slice(0, 8)}… started in ${esc(out.cwd)}</span>` + (out.command ? `<code>${esc(out.command)}</code>` : '');
+    // The transcript file appears once claude writes the first message; wait for it, then open it.
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      await loadSessions();
+      const s = state.sessions.find(x => x.id === out.id);
+      if (s) { $('#app').classList.remove('forking'); openSession(s); break; }
+    }
+  } catch (e) { res.innerHTML = `<span class="err">✗ ${esc(e.message)}</span>`; }
+  btn.disabled = false; btn.textContent = 'Start';
+};
+
+// ------------------------------------------------------------ continue a session in the main pane
+function setComposer(data) {
+  const c = $('#composer'); c.classList.add('show');
+  const st = $('#continueStatus');
+  st.className = 'status' + (data.error ? ' err' : '');
+  st.textContent = data.error ? data.error : data.running ? 'Claude is working…' : '';
+  $('#continueBtn').disabled = !!data.running;
+  if (data.running && !state.mainPoll) state.mainPoll = setInterval(refreshCurrent, 2000);
+  if (!data.running && state.mainPoll) { clearInterval(state.mainPoll); state.mainPoll = null; }
+}
+async function refreshCurrent() {
+  if (!state.current) return;
+  const r = await fetch('/api/session?path=' + encodeURIComponent(state.current.path));
+  const data = await r.json(); if (data.error && !data.messages) return;
+  const t = $('#transcript');
+  const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < 120;
+  if (data.messages.length !== (state.data ? state.data.messages.length : -1)) {
+    renderTranscript(data);
+    if (atBottom) t.scrollTop = t.scrollHeight;
+  }
+  state.data = data; setComposer(data);
+}
+async function sendContinue() {
+  const q = $('#continueText').value.trim(); if (!q || !state.current) return;
+  $('#continueBtn').disabled = true;
+  const r = await fetch('/api/continue', { method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ path: state.current.path, question: q, model: $('#continueModel').value }) });
+  const out = await r.json();
+  if (out.error) { setComposer({ running: false, error: out.error }); return; }
+  $('#continueText').value = ''; setComposer({ running: true }); setTimeout(refreshCurrent, 800);
+}
+$('#continueBtn').onclick = sendContinue;
+$('#continueText').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendContinue(); });
+$('#continueModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#continueModel').value); } catch (e) {} };
+function startFork(p) {
+  stopPolling();
+  state.cut = p.line; state.selection = p.text; state.role = p.role;
+  markCut(p.line);
+  $('#quote').textContent = p.text; $('#result').style.display = 'none'; $('#question').value = '';
+  showMode('new'); $('#question').focus();
+}
+function closeFork() {
+  stopPolling();
+  $('#app').classList.remove('forking'); state.cut = null; state.thread = null;
+  document.querySelectorAll('.msg').forEach(m => m.classList.remove('cut', 'after'));
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+}
+
+// ------------------------------------------------------------ threads (answers come back here)
+function openThread(id) {
+  stopPolling();
+  state.thread = id; state.threadRendered = '';
+  $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = '';
+  const f = state.forks.find(x => x.id === id);
+  if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); }
+  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
+  showMode('thread');
+  pollThread(); state.poll = setInterval(pollThread, 1500);
+}
+function stopPolling() { if (state.poll) clearInterval(state.poll); state.poll = null; }
+async function pollThread() {
+  const id = state.thread; if (!id) return;
+  const r = await fetch('/api/thread?id=' + encodeURIComponent(id));
+  const t = await r.json();
+  if (state.thread !== id) return;
+  if (t.error && !t.messages) { $('#threadErr').textContent = t.error; $('#threadErr').style.display = ''; return; }
+  const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length;
+  const box = $('#threadMsgs');
+  if (key !== state.threadRendered) {
+    state.threadRendered = key;
+    const atBottom = box.parentElement.scrollHeight - box.parentElement.scrollTop - box.parentElement.clientHeight < 80;
+    box.innerHTML = '';
+    t.messages.forEach((m, i) => box.appendChild(renderMessage(m, { stripPreamble: i === 0 })));
+    if (atBottom) box.parentElement.scrollTop = box.parentElement.scrollHeight;
+  }
+  $('#typing').style.display = t.running ? '' : 'none';
+  $('#threadErr').style.display = t.error ? '' : 'none'; if (t.error) $('#threadErr').textContent = t.error;
+  $('#sendFollowup').disabled = t.running;
+  const chip = document.querySelector(`.chip[data-fork="${id}"]`); if (chip) chip.classList.toggle('running', t.running);
+}
+async function sendFollowup() {
+  const q = $('#followup').value.trim(); if (!q || !state.thread) return;
+  $('#sendFollowup').disabled = true;
+  const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value }) });
+  const out = await r.json();
+  if (out.error) { $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
+  $('#followup').value = ''; $('#typing').style.display = ''; pollThread();
+}
+$('#sendFollowup').onclick = sendFollowup;
+$('#followup').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendFollowup(); });
+$('#openWarp').onclick = async () => {
+  const r = await fetch('/api/thread/open', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, launch: 'warp' }) });
+  const out = await r.json();
+  if (!out.launched) { $('#threadErr').textContent = 'Could not open a terminal. Run: ' + out.command; $('#threadErr').style.display = ''; }
+};
+$('#closeFork').onclick = closeFork;
+// Remember the last picked model; add unknown names from forks.json as options so they can be reselected.
+function setSelect(sel, value) {
+  value = value || '';
+  if (![...sel.options].some(o => o.value === value)) { const o = document.createElement('option'); o.value = value; o.textContent = value; sel.appendChild(o); }
+  sel.value = value;
+}
+try { setSelect($('#model'), localStorage.getItem('forkui.model') || ''); } catch (e) {}
+$('#model').onchange = () => { try { localStorage.setItem('forkui.model', $('#model').value); } catch (e) {} };
+$('#threadModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#threadModel').value); } catch (e) {} };
+$('#launch').onchange = () => { $('#go').textContent = $('#launch').value === 'inline' ? 'Ask here' : 'Start session'; };
+$('#question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') $('#go').click(); });
+
+$('#go').onclick = async () => {
+  const q = $('#question').value.trim();
+  if (!q) { $('#question').focus(); return; }
+  const btn = $('#go'); btn.disabled = true; btn.textContent = 'Forking…';
+  const res = $('#result'); res.style.display = 'block'; res.innerHTML = 'Writing forked transcript…';
+  try {
+    const r = await fetch('/api/fork', { method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ path: state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value }) });
+    const out = await r.json();
+    if (out.error) throw new Error(out.error);
+    loadSessions();
+    state.forks.push({ id: out.id, line: state.cut, selection: state.selection, question: q, model: $('#model').value, created: Date.now() / 1000 });
+    const msgEl = document.querySelector(`#transcript .msg[data-line="${state.cut}"]`);
+    if (msgEl) {
+      let wrap = msgEl.querySelector('.threads');
+      if (!wrap) { wrap = document.createElement('div'); wrap.className = 'threads'; msgEl.appendChild(wrap); }
+      const c = document.createElement('button'); c.className = 'chip'; c.dataset.fork = out.id; c.textContent = '💬 ' + q;
+      c.onclick = e => { e.stopPropagation(); openThread(out.id); }; wrap.appendChild(c);
+    }
+    if (out.launched === 'inline' || out.launched === 'warp' || out.launched === 'terminal') { openThread(out.id); }
+    else { res.innerHTML = `<span class="ok">✓ Forked as ${out.id.slice(0, 8)}…</span> Not launched. Run this yourself:<code>${esc(out.command)}</code>`; }
+  } catch (e) {
+    res.innerHTML = `<span class="err">✗ ${esc(e.message)}</span>`;
+  }
+  btn.disabled = false; btn.textContent = 'Ask here';
+};
+
+loadSessions();
+</script>
+</body>
+</html>

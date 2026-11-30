@@ -1,0 +1,7 @@
+# local environment
+.venv/
+__pycache__/
+
+# per-user state: fork registry and prompt files contain conversation excerpts
+forks.json
+prompts/
