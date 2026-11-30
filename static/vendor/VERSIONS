@@ -1,0 +1,12 @@
+Vendored browser libraries (served locally so the UI works offline). Do not edit the files;
+replace them with the upstream build of a new version and update this note.
+
+file            library     version  license         source (npm package file)              sha256
+marked.min.js   marked      15.0.12  MIT             marked@15.0.12  marked.min.js            3e7e7d7feb3e5d58cb6c804f68ab5c24cc7e5eb6270fd6e5cbb9124739217d0c
+purify.min.js   DOMPurify   3.2.6    Apache-2.0/MPL  dompurify@3.2.6 dist/purify.min.js       89e1fa7647cb495370d3a997ace4387f5d15d9f4c5af12352c53daa400956287
+d3.min.js       d3          7.9.0    ISC             d3@7.9.0        dist/d3.min.js           f2094bbf6141b359722c4fe454eb6c4b0f0e42cc10cc7af921fc158fceb86539
+
+d3 is used by the tree view: d3-hierarchy (d3.hierarchy + d3.tree, the Buchheim/Walker variant of
+Reingold-Tilford) for the layout, d3-zoom (with d3-selection) for pan and zoom, d3-shape
+(d3.linkVertical) for the edges. The npm tarball d3-7.9.0.tgz was checked against the registry
+shasum 579e7acb3d749caf8860bd1741ae8d371070cd5d before the file was copied out of it.

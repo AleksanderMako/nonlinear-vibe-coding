@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NONLINEAR // Claude Session Forks</title>
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <style>
@@ -55,10 +56,11 @@
 
   /* transcript */
   .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
-  .main header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: rgba(11,14,23,.85); backdrop-filter: blur(6px); display: flex; align-items: center; gap: 12px; }
-  .main header .t { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 17px; letter-spacing: .02em; }
+  .main header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: rgba(11,14,23,.85); backdrop-filter: blur(6px); display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }
+  .main header .t { font-weight: 700; flex: 1 1 auto; min-width: 80px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 17px; letter-spacing: .02em; }
   .main header .t::before { content: "// "; color: var(--magenta); }
-  .main header .m { color: var(--muted); font-size: 11px; white-space: nowrap; font-family: "Share Tech Mono", monospace; }
+  /* the path line truncates inside its pane (a long cwd must never cover the thread panel) */
+  .main header .m { color: var(--muted); font-size: 11px; white-space: nowrap; font-family: "Share Tech Mono", monospace; flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
   .transcript { overflow-y: auto; flex: 1; padding: 20px 28px 120px; scroll-behavior: smooth; }
   .empty { color: var(--muted); text-align: center; margin-top: 30vh; font-family: "Share Tech Mono", monospace; font-size: 13px; }
   .msg { max-width: 900px; margin: 0 auto 14px; padding: 12px 16px; border: 1px solid var(--border); position: relative; clip-path: var(--cut); background: var(--panel); }
@@ -132,6 +134,27 @@
   .fork header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; }
   .fork header b { flex: 1; letter-spacing: .2em; text-transform: uppercase; color: var(--magenta); text-shadow: var(--glow-m); font-size: 13px; }
   .fork header button { background: none; border: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+  .fork header #threadBack { font-size: 12px; font-family: "Share Tech Mono", monospace; color: var(--cyan); margin-right: 10px; display: none; letter-spacing: .1em; }
+  .fork header #threadBack.show { display: inline; }
+  .fork header #threadBack:hover { text-shadow: var(--glow-c); }
+  .crumbs { font: 11px "Share Tech Mono", monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs b { color: var(--text); font-weight: 400; }
+  .nav { padding: 8px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; min-height: 38px; }
+  .nav #navBack { background: none; border: 1px solid var(--cyan); color: var(--cyan); font: 11px "Share Tech Mono", monospace; letter-spacing: .12em; padding: 3px 8px; cursor: pointer; clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); flex: none; }
+  .nav #navBack:hover { background: rgba(0,240,255,.12); box-shadow: var(--glow-c); }
+  .nav .crumbs { flex: 1; }
+  .nav .crumbs span { cursor: pointer; }
+  .nav .crumbs span:hover { color: var(--cyan); }
+  .nav .lvl { font: 10px "Share Tech Mono", monospace; letter-spacing: .2em; color: var(--acid); text-transform: uppercase; }
+  .item .cnt { color: var(--acid); }
+  .item .sub .when { white-space: nowrap; }
+  .item .sub .own { opacity: .7; }
+  .item.viewing { box-shadow: inset 0 0 0 1px rgba(198,255,0,.5); }
+  .list .empty-level { padding: 18px 14px; color: var(--muted); font: 12px "Share Tech Mono", monospace; }
+  .inherited-toggle { max-width: 900px; margin: 0 auto 14px; padding: 8px 14px; border: 1px dashed var(--border); color: var(--muted); font: 12px "Share Tech Mono", monospace; cursor: pointer; letter-spacing: .05em; }
+  .inherited-toggle:hover { color: var(--cyan); border-color: var(--cyan); }
+  .msg.inherited.collapsed { display: none; }
+  .msg.inherited { opacity: .75; }
   .fork header button:hover { color: var(--magenta); }
   .fork .body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
   .fork label { font-size: 10px; text-transform: uppercase; letter-spacing: .2em; color: var(--cyan); display: block; margin-bottom: 4px; }
@@ -186,6 +209,82 @@
   .status { color: var(--muted); font-size: 12px; }
   .status.err { color: #ff3b5c; white-space: pre-wrap; }
 
+  /* tree view (docs/features/tree-view.md): replaces the main screen (and the thread panel) until closed */
+  .sidebar { grid-column: 1; grid-row: 1; }
+  .main { grid-column: 2; grid-row: 1; }
+  .fork { grid-column: 3; grid-row: 1; }
+  .main header #treeBtn { flex: none; padding: 4px 12px; font-size: 11px; display: none; }
+  .main header #treeBtn.show { display: inline-block; }
+  .treeview { grid-column: 2 / 4; grid-row: 1; z-index: 15; display: none; flex-direction: column; min-width: 0; min-height: 0; position: relative;
+    background-color: var(--bg);
+    background-image: radial-gradient(ellipse at 30% 0%, rgba(255,43,214,.08), transparent 55%), radial-gradient(ellipse at 100% 100%, rgba(0,240,255,.08), transparent 55%),
+                      linear-gradient(rgba(0,240,255,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0,240,255,.05) 1px, transparent 1px);
+    background-size: auto, auto, 40px 40px, 40px 40px; }
+  .app.treeing .treeview { display: flex; }
+  .tv-bar { padding: 10px 16px; border-bottom: 1px solid var(--border); background: rgba(11,14,23,.9); backdrop-filter: blur(6px); display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .tv-bar .tv-title { color: var(--magenta); text-shadow: var(--glow-m); letter-spacing: .25em; font-size: 13px; text-transform: uppercase; flex: none; }
+  .tv-bar .tv-name { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+  .tv-bar .tv-count, .tv-bar .tv-hint { font: 11px "Share Tech Mono", monospace; color: var(--muted); white-space: nowrap; flex: none; }
+  .tv-bar .tv-count { color: var(--acid); }
+  .tv-bar .btn { padding: 4px 10px; font-size: 11px; flex: none; }
+  .tv-stage { flex: 1; position: relative; overflow: hidden; cursor: grab; touch-action: none; }
+  .tv-stage:active { cursor: grabbing; }
+  .tv-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .tv-links { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .tv-links path { fill: none; stroke: rgba(0,240,255,.5); stroke-width: 1.6px; vector-effect: non-scaling-stroke; }
+  .tv-links path.hot { stroke: var(--acid); stroke-width: 2.4px; }
+  .tcard { position: absolute; width: 270px; background: linear-gradient(135deg, #0d1222, var(--panel)); border: 1px solid rgba(0,240,255,.4); clip-path: var(--cut);
+    padding: 10px 12px 8px; cursor: default; font-size: 13px; line-height: 1.4; transition: box-shadow .15s, border-color .15s; }
+  .tcard.wide { width: 460px; }
+  .tcard [hidden] { display: none !important; }
+  .tcard.root { border-color: rgba(255,43,214,.6); background: linear-gradient(135deg, #1a0c24, var(--panel)); }
+  .tcard.current { border-color: var(--acid); box-shadow: inset 0 0 0 1px var(--acid), inset 0 0 24px rgba(198,255,0,.18); }
+  .tcard.fresh { box-shadow: inset 0 0 0 2px var(--magenta), inset 0 0 30px rgba(255,43,214,.35); }
+  .tcard:hover { border-color: var(--cyan); }
+  .tcard .tc-head { display: flex; align-items: center; gap: 6px; font: 10px "Share Tech Mono", monospace; letter-spacing: .15em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
+  .tcard .tc-kind { color: var(--cyan); }
+  .tcard.root .tc-kind { color: var(--magenta); }
+  .tcard .tc-flags { margin-left: auto; display: flex; gap: 6px; }
+  .tcard .tc-flag { padding: 0 5px; color: #000; font-weight: 700; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); }
+  .tcard .tc-flag.cur { background: var(--acid); }
+  .tcard .tc-flag.main { background: transparent; color: var(--acid); box-shadow: inset 0 0 0 1px var(--acid); }
+  .tcard.mainsession { border-color: rgba(198,255,0,.6); border-style: dashed; }
+  .tcard .tc-flag.run { background: var(--cyan); animation: blink 1s steps(2) infinite; }
+  .tcard .tc-flag.fail { background: #ff3b5c; }
+  .tcard .tc-title { font-weight: 700; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+  .tcard .tc-meta { font: 11px "Share Tech Mono", monospace; color: var(--muted); margin: 3px 0 4px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .tcard .tc-meta .mdl { color: var(--magenta); }
+  .tcard .tc-meta .cnt { color: var(--acid); }
+  .tcard .tc-sel { border-left: 2px solid var(--acid); background: rgba(198,255,0,.05); padding: 2px 8px; margin: 4px 0; color: #e8f5c0; font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+  .tcard .tc-prev { color: var(--text); opacity: .85; font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+  .tcard .tc-prev .who { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--magenta); margin-right: 4px; }
+  .tcard .tc-prev .who.user { color: var(--cyan); }
+  .tcard .tc-acts { display: flex; gap: 6px; margin-top: 7px; }
+  .tcard .tc-acts button { background: none; border: 1px solid var(--border); color: var(--cyan); font: 11px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 8px; cursor: pointer; clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+  .tcard .tc-acts button:hover, .tcard .tc-acts button.on { border-color: var(--cyan); background: rgba(0,240,255,.12); box-shadow: var(--glow-c); }
+  .tcard .tc-acts button[data-a=open] { color: var(--acid); }
+  .tcard .tc-exp { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; }
+  .tcard .tc-exp .hint, .tcard .tc-fork .hint { font: 10px "Share Tech Mono", monospace; color: var(--muted); margin-bottom: 4px; }
+  .tcard .tmsgs { max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; cursor: text; }
+  .tcard .tmsgs .msg { max-width: none; margin: 0; padding: 6px 9px; font-size: 13px; }
+  .tcard .tmsgs .msg .text pre { font-size: 11.5px; }
+  .tcard .tmsgs .msg.pending { opacity: .7; border-style: dashed; }
+  .tcard .tc-send, .tcard .tc-fork { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--border); padding-top: 8px; }
+  .tcard textarea { width: 100%; min-height: 56px; resize: vertical; padding: 7px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 13px/1.4 "Rajdhani", sans-serif; font-weight: 500; outline: none; clip-path: var(--cut); }
+  .tcard textarea:focus { border-color: var(--cyan); box-shadow: inset 0 0 12px rgba(0,240,255,.12); }
+  .tcard .row { flex-wrap: wrap; gap: 6px; }
+  .tcard select { max-width: 150px; padding: 4px 6px; font-size: 11px; }
+  .tcard .btn { padding: 4px 12px; font-size: 11px; }
+  .tcard .tc-fork .quote { max-height: 80px; font-size: 12px; }
+  .tcard .tc-status { font: 11px "Share Tech Mono", monospace; margin-top: 4px; white-space: pre-wrap; word-break: break-word; max-height: 90px; overflow-y: auto; }
+  .tcard .tc-status:empty { display: none; }
+  .tcard .tc-status.err { color: #ff3b5c; }
+  .tcard .tc-status.work { color: var(--cyan); text-shadow: var(--glow-c); }
+  .tcard .tc-big { display: none; position: absolute; inset: 0; padding: 14px 16px; font-weight: 700; font-size: min(72px, calc(14px / var(--k, 1))); line-height: 1.1; overflow: hidden; word-break: break-word; background: inherit; cursor: zoom-in; }
+  .tv-world.far .tcard .tc-big { display: block; }
+  .tv-world.far .tcard .tc-big .tc-flag { font-size: .7em; margin-right: .3em; }
+  .tv-world.far .tcard { border-width: 3px; }
+
   /* scrollbars */
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
@@ -200,6 +299,7 @@
       <h1>Sessions <button class="btn" id="newBtn" title="Start a new session">+ New</button></h1>
       <input id="search" placeholder="Filter by title or project…" autocomplete="off">
     </header>
+    <div class="nav" id="nav"><button id="navBack" title="Back to the parent level">◂ BACK</button><div class="crumbs" id="navCrumbs"></div><span class="lvl" id="navLevel">roots</span></div>
     <div class="list" id="list"></div>
   </aside>
 
@@ -207,6 +307,7 @@
     <header>
       <div class="t" id="title">Pick a session</div>
       <div class="m" id="meta"></div>
+      <button class="btn" id="treeBtn" title="Explore this conversation family as a tree (shortcut: T)">Explore as tree</button>
     </header>
     <button class="jump" id="jumpTop" title="Jump to first message">↑ Top</button>
     <button class="jump" id="jumpBottom" title="Jump to latest message">↓ Latest</button>
@@ -243,7 +344,7 @@
   </section>
 
   <aside class="fork" id="forkPanel">
-    <header><b id="panelTitle">Fork from here</b><button id="closeFork" title="Close">×</button></header>
+    <header><button id="threadBack" title="Back to the parent thread">◂ BACK</button><b id="panelTitle">Fork from here</b><button id="closeFork" title="Close">×</button></header>
 
     <!-- mode: new fork -->
     <div class="body" id="newMode">
@@ -348,6 +449,7 @@
 
     <!-- mode: existing thread -->
     <div class="body" id="threadMode" style="display:none">
+      <div class="crumbs" id="crumbs"></div>
       <div>
         <label>Thread on</label>
         <div class="quote" id="threadQuote"></div>
@@ -385,12 +487,29 @@
       </div>
     </div>
   </aside>
+  <section class="treeview" id="treeView" aria-label="Conversation tree">
+    <div class="tv-bar">
+      <b class="tv-title">// Tree</b>
+      <span class="tv-name" id="tvName"></span>
+      <span class="tv-count" id="tvCount"></span>
+      <span class="tv-hint">drag: pan · wheel: zoom · T / Esc: close</span>
+      <button class="btn" id="tvZoomOut" title="Zoom out">−</button>
+      <button class="btn" id="tvZoomIn" title="Zoom in">+</button>
+      <button class="btn" id="tvFit" title="Fit the whole tree (F)">Fit</button>
+      <button class="btn" id="tvFocus" title="Center the current session at 100% (C)">Current</button>
+      <button class="btn primary" id="tvClose" title="Back to the previous screen (T or Esc)">Close ×</button>
+    </div>
+    <div class="tv-stage" id="tvStage">
+      <div class="tv-world" id="tvWorld"><svg class="tv-links" id="tvLinks"></svg><div id="tvCards"></div></div>
+    </div>
+  </section>
 </div>
 <button id="fab">Fork from here ↗</button>
 <div id="lightbox"><img alt=""></div>
 
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>
+<script src="vendor/d3.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 const state = { sessions: [], current: null, data: null, cut: null, selection: '', forks: [], thread: null, poll: null };
@@ -399,31 +518,89 @@ const state = { sessions: [], current: null, data: null, cut: null, selection: '
 async function loadSessions() {
   const r = await fetch('/api/sessions'); state.sessions = await r.json(); renderList();
 }
+// Every level is ordered by effective_last_interacted_at (own or any descendant's last message,
+// run or view), newest first; ties by mtime. The API already sorts; this keeps each level explicit.
+const effOf = s => s.effective_last_interacted_at ?? -Infinity;
+const byEffective = (a, b) => (effOf(b) - effOf(a)) || ((b.mtime || 0) - (a.mtime || 0));
+// Opening a session (main screen) or a thread records a view, then the list re-renders in the new order.
+async function recordView(id, kind) {
+  try {
+    const r = await fetch('/api/view', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id, kind }) });
+    if (r.ok) await loadSessions();
+  } catch (e) {}
+}
+function fmtFull(t) { return t == null ? 'unknown' : new Date(t * 1000).toLocaleString([], {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}); }
 function fmtTime(t) {
   const d = new Date(t * 1000), now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
   return sameDay ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
                  : d.toLocaleDateString([], {month: 'short', day: 'numeric'}) + ' ' + d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
 }
+const byId = () => { if (!state.index) { state.index = {}; state.sessions.forEach(x => state.index[x.id] = x); } return state.index; };
+const parentOf = s => (s.fork && !s.fork.root && s.fork.source) ? s.fork.source : null;
+const childrenOf = id => state.sessions.filter(x => parentOf(x) === id);
+const isRoot = s => !parentOf(s);
+const cleanTitle = s => s.title.replace(/^(↳ )+/, '');
+function pathTo(id) { const idx = byId(); const out = []; let cur = idx[id], guard = 0; while (cur && guard++ < 20) { out.unshift(cur); cur = idx[parentOf(cur)]; } return out; }
+
 function renderList() {
-  const q = $('#search').value.toLowerCase();
+  state.index = null;
+  const q = $('#search').value.toLowerCase().trim();
   const el = $('#list'); el.innerHTML = '';
-  state.sessions.filter(s => !q || (s.title + ' ' + s.project + ' ' + s.firstPrompt).toLowerCase().includes(q)).forEach(s => {
+  const nav = $('#nav');
+  let items;
+  if (q) {  // search is flat across every level
+    nav.style.display = 'none';
+    items = state.sessions.filter(s => (s.title + ' ' + s.project + ' ' + s.firstPrompt).toLowerCase().includes(q)).sort(byEffective);
+  } else {
+    nav.style.display = '';
+    const parent = state.navParent ? byId()[state.navParent] : null;
+    if (state.navParent && !parent) state.navParent = null;
+    items = (state.navParent ? childrenOf(state.navParent) : state.sessions.filter(isRoot)).sort(byEffective);
+    $('#navBack').style.display = state.navParent ? '' : 'none';
+    $('#navLevel').textContent = state.navParent ? `${items.length} thread${items.length === 1 ? '' : 's'}` : 'roots';
+    const crumbs = $('#navCrumbs'); crumbs.innerHTML = '';
+    if (state.navParent) {
+      pathTo(state.navParent).forEach((p, i, a) => {
+        const sp = document.createElement('span'); sp.textContent = cleanTitle(p).slice(0, i === a.length - 1 ? 40 : 18); sp.title = cleanTitle(p);
+        if (i === a.length - 1) sp.style.color = 'var(--text)';
+        sp.onclick = () => { state.navParent = p.id; openSession(p); };
+        crumbs.appendChild(sp); if (i < a.length - 1) crumbs.appendChild(document.createTextNode(' › '));
+      });
+    }
+    if (!items.length) { el.innerHTML = `<div class="empty-level">${state.navParent ? 'No threads on this session yet. Highlight a passage to start one.' : 'No sessions found.'}</div>`; }
+  }
+  items.forEach(s => {
     const d = document.createElement('div');
-    d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '');
-    d.innerHTML = `<div class="title">${s.fork && !s.fork.root ? '<span class="badge">fork</span> ' : ''}${esc(s.title)}</div>
-      <div class="sub"><span>${fmtTime(s.mtime)}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${s.messageCount ? `<span>${s.messageCount} msgs</span>` : ''}</div>`;
-    d.onclick = () => openSession(s);
+    const kids = childrenOf(s.id).length;
+    d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '') + (state.thread === s.id ? ' viewing' : '');
+    const badge = q && !isRoot(s) ? '<span class="badge">fork</span> ' : '';
+    const own = s.last_interacted_at, eff = s.effective_last_interacted_at;
+    d.dataset.id = s.id;
+    d.dataset.lastInteractedAt = own ?? '';
+    d.dataset.effectiveLastInteractedAt = eff ?? '';
+    d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
+    const when = eff ?? own ?? s.mtime;
+    d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
+      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}</div>`;
+    d.onclick = () => { state.navParent = s.id; if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
 }
+$('#navBack').onclick = () => {
+  const cur = state.navParent ? byId()[state.navParent] : null;
+  const up = cur ? parentOf(cur) : null;
+  state.navParent = up;
+  if (up) openSession(byId()[up]); else renderList();
+};
 $('#search').oninput = renderList;
 
 // ------------------------------------------------------------ transcript
 async function openSession(s) {
   state.current = s; closeFork(); renderList();
-  $('#title').textContent = s.title; $('#meta').textContent = 'loading…';
-  const r = await fetch('/api/session?path=' + encodeURIComponent(s.path));
+  recordView(s.id, 'main');
+  $('#title').textContent = s.title; $('#meta').textContent = 'loading…'; $('#treeBtn').classList.add('show');
+  const r = await fetch('/api/session?' + sessionQuery(s));
   const data = await r.json();
   if (data.error) { $('#transcript').innerHTML = `<div class="empty err">${esc(data.error)}</div>`; return; }
   if (state.mainPoll) { clearInterval(state.mainPoll); state.mainPoll = null; }
@@ -437,13 +614,24 @@ async function openSession(s) {
   setComposer(data);
 }
 
+const sessionQuery = s => s.path ? 'path=' + encodeURIComponent(s.path) : 'id=' + encodeURIComponent(s.id);
 function renderTranscript(data) {
   if (data.meta.title) $('#title').textContent = data.meta.title;
-  $('#meta').textContent = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
+  const metaText = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
+  $('#meta').textContent = metaText; $('#meta').title = metaText;
   state.forks = data.forks || [];
   const t = $('#transcript'); t.innerHTML = '';
+  const inheritedCount = data.messages.filter(m => m.inherited).length;
+  if (inheritedCount) {
+    const tog = document.createElement('div'); tog.className = 'inherited-toggle';
+    const label = open => `${open ? '▾ Hide' : '▸ Show'} ${inheritedCount} message${inheritedCount === 1 ? '' : 's'} inherited from the parent session`;
+    tog.textContent = label(!!state.showInherited);
+    tog.onclick = () => { state.showInherited = !state.showInherited; tog.textContent = label(state.showInherited); t.querySelectorAll('.msg.inherited').forEach(m => m.classList.toggle('collapsed', !state.showInherited)); };
+    t.appendChild(tog);
+  }
   data.messages.forEach(m => {
     const d = renderMessage(m);
+    if (m.inherited) { d.classList.add('inherited'); if (!state.showInherited) d.classList.add('collapsed'); }
     const threads = state.forks.filter(f => f.line === m.line);
     if (threads.length) {
       const wrap = document.createElement('div'); wrap.className = 'threads';
@@ -462,10 +650,21 @@ function updateJump() {
   $('#jumpTop').classList.toggle('show', t.scrollTop > 400);
 }
 $('#transcript').addEventListener('scroll', updateJump, { passive: true });
-$('#jumpBottom').onclick = () => { const t = $('#transcript'); t.scrollTop = t.scrollHeight; };
-$('#jumpTop').onclick = () => { $('#transcript').scrollTop = 0; };
+function jumpTo(top) { const t = $('#transcript'); t.style.scrollBehavior = 'auto'; t.scrollTop = top ? 0 : t.scrollHeight; t.style.scrollBehavior = ''; updateJump(); }
+$('#jumpBottom').onclick = () => jumpTo(false);
+$('#jumpTop').onclick = () => jumpTo(true);
 document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+  if (e.key === 'Escape' && isTreeOpen() && e.target.closest && e.target.closest('.tcard')) { e.target.blur(); return; }  // first Esc leaves the box
+  if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (isTreeOpen()) {  // tree view keys: T / Esc close, F fit, C current, + / - zoom
+    const k = e.key.toLowerCase();
+    if (k === 't' || k === 'escape') { e.preventDefault(); closeTree(); }
+    else if (k === 'f') treeFit(); else if (k === 'c') treeFocus(tree.current);
+    else if (k === '+' || k === '=') treeZoomBy(1.25); else if (k === '-') treeZoomBy(0.8);
+    return;
+  }
+  if (e.key.toLowerCase() === 't' && state.current && !e.shiftKey) { e.preventDefault(); openTree(); return; }
   if (e.key === 'End') $('#jumpBottom').click();
   if (e.key === 'Home') $('#jumpTop').click();
 });
@@ -559,8 +758,8 @@ function takeImages(taId) {
   const list = (attachments[taId] || []).map(({ media_type, data }) => ({ media_type, data }));
   attachments[taId] = []; renderAttach(taId); return list;
 }
-['question', 'followup', 'continueText', 'rootPrompt'].forEach(id => {
-  const ta = $('#' + id); if (!ta) return;
+function wireAttach(ta) {
+  const id = ta.id;
   ta.addEventListener('paste', e => {
     const files = [...(e.clipboardData?.items || [])].filter(it => it.kind === 'file').map(it => it.getAsFile()).filter(Boolean);
     if (files.length) { e.preventDefault(); attachImages(id, files); }
@@ -568,18 +767,21 @@ function takeImages(taId) {
   ta.addEventListener('dragover', e => { e.preventDefault(); ta.classList.add('dropping'); });
   ta.addEventListener('dragleave', () => ta.classList.remove('dropping'));
   ta.addEventListener('drop', e => { e.preventDefault(); ta.classList.remove('dropping'); if (e.dataTransfer?.files?.length) attachImages(id, e.dataTransfer.files); });
-});
+}
+['question', 'followup', 'continueText', 'rootPrompt'].forEach(id => { const ta = $('#' + id); if (ta) wireAttach(ta); });
 $('#lightbox').onclick = () => $('#lightbox').classList.remove('show');
 document.addEventListener('click', e => { if (e.target.matches('img.att')) { $('#lightbox img').src = e.target.src; $('#lightbox').classList.add('show'); } });
 
 // Hovering a chip or a marked passage lights up its counterpart.
 $('#transcript').addEventListener('mouseover', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, true); });
 $('#transcript').addEventListener('mouseout', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, false); });
-function setHot(id, on) { document.querySelectorAll(`#transcript [data-fork="${id}"]`).forEach(el => el.classList.toggle('hot', on)); }
+function setHot(id, on) { document.querySelectorAll(`#transcript [data-fork="${id}"], #threadMsgs [data-fork="${id}"]`).forEach(el => el.classList.toggle('hot', on)); }
+$('#threadMsgs').addEventListener('mouseover', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, true); });
+$('#threadMsgs').addEventListener('mouseout', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, false); });
 
 function renderMessage(m, opts = {}) {
   const d = document.createElement('div');
-  d.className = 'msg ' + m.role; d.dataset.line = m.line; d.dataset.role = m.role;
+  d.className = 'msg ' + m.role; d.dataset.line = m.line; d.dataset.role = m.role; d.dataset.uuid = m.uuid || '';
   const ts = m.ts ? new Date(m.ts).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
   const who = m.role === 'user' ? 'You' : m.role === 'tool' ? 'Tool result' : 'Claude';
   const model = m.model && m.model !== '<synthetic>' ? `<span class="model">${esc(m.model)}</span>` : '';
@@ -623,8 +825,12 @@ document.addEventListener('mouseup', e => {
     const text = sel ? sel.toString().trim() : '';
     if (!text || !sel.rangeCount) { fab.style.display = 'none'; return; }
     const node = sel.getRangeAt(0).commonAncestorContainer;
-    const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('#transcript .msg');
-    if (!msgEl || msgEl.classList.contains('tool')) { fab.style.display = 'none'; return; }
+    const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('#transcript .msg, #threadMsgs .msg, .tcard .tmsgs .msg');
+    if (!msgEl || msgEl.classList.contains('tool') || msgEl.classList.contains('pending')) { fab.style.display = 'none'; return; }
+    const card = msgEl.closest('.tcard');
+    if (!!card !== isTreeOpen()) { fab.style.display = 'none'; return; }  // only the visible screen forks
+    const inThread = !!msgEl.closest('#threadMsgs');
+    if (inThread && !state.threadPath) { fab.style.display = 'none'; return; }
     const range = sel.getRangeAt(0), rect = range.getBoundingClientRect();
     let offset = null;
     try {
@@ -632,13 +838,19 @@ document.addEventListener('mouseup', e => {
       if (hitNode) offset = hitNode.start + range.startOffset;
       else { const r = document.createRange(); r.selectNodeContents(msgEl); r.setEnd(range.startContainer, range.startOffset); offset = r.toString().length; }
     } catch (e) {}
-    state.pending = { line: +msgEl.dataset.line, role: msgEl.dataset.role, text, offset };
+    state.pending = { line: +msgEl.dataset.line, uuid: msgEl.dataset.uuid || null, role: msgEl.dataset.role, text, offset,
+                      path: inThread ? state.threadPath : null, parent: inThread ? state.thread : null };
+    if (card) {
+      const c = tree.cards[card.dataset.id];
+      if (!c || !c.path) { fab.style.display = 'none'; return; }
+      state.pending = { ...state.pending, path: c.path, parent: c.id, card: c.id };
+    }
     fab.style.left = Math.min(rect.left + rect.width / 2 - 60, window.innerWidth - 160) + 'px';
     fab.style.top = (rect.top - 38 < 60 ? rect.bottom + 8 : rect.top - 38) + 'px';
     fab.style.display = 'block';
   }, 0);
 });
-fab.onclick = () => { if (state.pending) startFork(state.pending); fab.style.display = 'none'; };
+fab.onclick = () => { if (state.pending) (state.pending.card ? cardFork(state.pending) : startFork(state.pending)); fab.style.display = 'none'; };
 
 function markCut(line) {
   document.querySelectorAll('#transcript .msg').forEach(m => {
@@ -707,52 +919,69 @@ function setComposer(data) {
 }
 async function refreshCurrent() {
   if (!state.current) return;
-  const r = await fetch('/api/session?path=' + encodeURIComponent(state.current.path));
+  const r = await fetch('/api/session?' + sessionQuery(state.current));
   const data = await r.json(); if (data.error && !data.messages) return;
   const t = $('#transcript');
   const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < 120;
-  if (data.messages.length !== (state.data ? state.data.messages.length : -1)) {
+  const shape = d => d ? d.messages.length + '|' + (d.forks || []).map(f => f.id).join(',') : '';
+  if (shape(data) !== shape(state.data)) {  // new messages, or new threads (chips/marks), e.g. a fork made from the tree
     renderTranscript(data);
     if (atBottom) t.scrollTop = t.scrollHeight;
   }
+  if (state.data && state.data.running && !data.running) loadSessions();
   state.data = data; setComposer(data);
 }
 async function sendContinue() {
   const q = $('#continueText').value.trim(); if (!q || !state.current) return;
   $('#continueBtn').disabled = true;
   const r = await fetch('/api/continue', { method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ path: state.current.path, question: q, model: $('#continueModel').value, perm: $('#continuePerm').value, images: takeImages('continueText') }) });
+    body: JSON.stringify({ path: state.current.path || undefined, id: state.current.id, question: q, model: $('#continueModel').value, perm: $('#continuePerm').value, images: takeImages('continueText') }) });
   const out = await r.json();
   if (out.error) { setComposer({ running: false, error: out.error }); return; }
-  $('#continueText').value = ''; setComposer({ running: true }); setTimeout(refreshCurrent, 800);
+  $('#continueText').value = ''; setComposer({ running: true }); setTimeout(refreshCurrent, 800); loadSessions();
 }
 $('#continueBtn').onclick = sendContinue;
 $('#continueText').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendContinue(); });
-$('#continueModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#continueModel').value); } catch (e) {} };
+$('#continueModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#continueModel').value); } catch (e) {} postDefaults({ default_model: $('#continueModel').value || null }); };
 function startFork(p) {
   stopPolling();
-  state.cut = p.line; state.selection = p.text; state.role = p.role; state.offset = p.offset;
-  markCut(p.line);
+  state.cut = p.line; state.cutUuid = p.uuid; state.selection = p.text; state.role = p.role; state.offset = p.offset;
+  state.forkPath = p.path || null; state.forkParent = p.parent || null;
+  if (p.path) { document.querySelectorAll('#threadMsgs .msg').forEach(m => { const l = +m.dataset.line; m.classList.toggle('cut', l === p.line); m.classList.toggle('after', l > p.line); }); }
+  else markCut(p.line);
   $('#quote').textContent = p.text; $('#result').style.display = 'none'; $('#question').value = '';
   showMode('new'); $('#question').focus();
 }
 function closeFork() {
   stopPolling();
-  $('#app').classList.remove('forking'); state.cut = null; state.thread = null;
+  $('#app').classList.remove('forking'); state.cut = null; state.thread = null; state.threadStack = []; state.threadPath = null; state.threadQuoteSet = null; state.forkPath = null; state.forkParent = null;
   document.querySelectorAll('.msg').forEach(m => m.classList.remove('cut', 'after'));
   document.querySelectorAll('.chip, mark.anchor').forEach(c => c.classList.remove('active'));
 }
 
 // ------------------------------------------------------------ threads (answers come back here)
-function openThread(id) {
+function openThread(id, push) {
   stopPolling();
-  state.thread = id; state.threadRendered = '';
-  $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = '';
+  if (!push || !(state.threadStack || []).length) state.threadStack = [];
+  if (push && state.thread && state.thread !== id && !state.threadStack.includes(state.thread)) state.threadStack.push(state.thread);
+  state.thread = id; state.threadRendered = ''; state.threadPath = null; state.threadForks = [];
+  $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = ''; $('#crumbs').innerHTML = '';
   const f = state.forks.find(x => x.id === id);
   if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); $('#threadPerm').value = f.perm || $('#perm').value; }
-  document.querySelectorAll('.chip, mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
+  document.querySelectorAll('#transcript .chip, #transcript mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
+  $('#threadBack').classList.toggle('show', state.threadStack.length > 0);
+  renderList();
+  recordView(id, 'thread');
   showMode('thread');
   pollThread(); state.poll = setInterval(pollThread, 1500);
+}
+$('#threadBack').onclick = () => { const prev = (state.threadStack || []).pop(); if (prev) { const stack = state.threadStack; openThread(prev, false); state.threadStack = stack; $('#threadBack').classList.toggle('show', stack.length > 0); } };
+function renderCrumbs(fork) {
+  const names = [];
+  let cur = fork, guard = 0;
+  while (cur && guard++ < 10) { names.unshift(cur.question || cur.selection || cur.id.slice(0, 8)); const src = cur.source; cur = src ? (state.threadIndex || {})[src] : null; }
+  const rootTitle = state.current ? state.current.title : '';
+  $('#crumbs').innerHTML = [rootTitle, ...names].filter(Boolean).map((n, i, a) => i === a.length - 1 ? `<b>${esc(n.slice(0, 40))}</b>` : esc(n.slice(0, 28))).join(' › ');
 }
 function stopPolling() { if (state.poll) clearInterval(state.poll); state.poll = null; }
 async function pollThread() {
@@ -761,16 +990,30 @@ async function pollThread() {
   const t = await r.json();
   if (state.thread !== id) return;
   if (t.error && !t.messages) { $('#threadErr').textContent = t.error; $('#threadErr').style.display = ''; return; }
-  const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length;
+  state.threadPath = t.fork.path; state.threadForks = t.forks || [];
+  state.threadIndex = state.threadIndex || {}; state.threadIndex[t.fork.id] = t.fork; (t.forks || []).forEach(c => state.threadIndex[c.id] = c);
+  if (!state.threadQuoteSet || state.threadQuoteSet !== id) { $('#threadQuote').textContent = t.fork.selection || t.fork.question || ''; state.threadQuoteSet = id; renderCrumbs(t.fork); }
+  const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length + '|' + (t.forks || []).map(f => f.id).join(',');
   const box = $('#threadMsgs');
   if (key !== state.threadRendered) {
     state.threadRendered = key;
     const atBottom = box.parentElement.scrollHeight - box.parentElement.scrollTop - box.parentElement.clientHeight < 80;
     box.innerHTML = '';
-    t.messages.forEach((m, i) => box.appendChild(renderMessage(m, { stripPreamble: i === 0 })));
+    t.messages.forEach((m, i) => {
+      const d = renderMessage(m, { stripPreamble: i === 0 });
+      const kids = (t.forks || []).filter(f => f.line === m.line);
+      if (kids.length) {
+        const wrap = document.createElement('div'); wrap.className = 'threads';
+        kids.forEach((f, k) => { anchorSelection(d, f, k + 1); const c = makeChip(f, k + 1); c.onclick = e => { e.stopPropagation(); openThread(f.id, true); }; wrap.appendChild(c); });
+        d.appendChild(wrap);
+      }
+      box.appendChild(d);
+    });
     if (atBottom) box.parentElement.scrollTop = box.parentElement.scrollHeight;
   }
   $('#typing').style.display = t.running ? '' : 'none';
+  if (state.threadWasRunning && !t.running) loadSessions();  // the run's end time counts as an interaction
+  state.threadWasRunning = t.running;
   $('#threadErr').style.display = t.error ? '' : 'none'; if (t.error) $('#threadErr').textContent = t.error;
   $('#sendFollowup').disabled = t.running;
   const chip = document.querySelector(`.chip[data-fork="${id}"]`); if (chip) chip.classList.toggle('running', t.running);
@@ -781,7 +1024,7 @@ async function sendFollowup() {
   const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value, perm: $('#threadPerm').value, images: takeImages('followup') }) });
   const out = await r.json();
   if (out.error) { $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
-  $('#followup').value = ''; $('#typing').style.display = ''; pollThread();
+  $('#followup').value = ''; $('#typing').style.display = ''; pollThread(); loadSessions();
 }
 $('#sendFollowup').onclick = sendFollowup;
 $('#followup').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendFollowup(); });
@@ -798,10 +1041,26 @@ function setSelect(sel, value) {
   sel.value = value;
 }
 try { setSelect($('#model'), localStorage.getItem('forkui.model') || ''); } catch (e) {}
-$('#model').onchange = () => { try { localStorage.setItem('forkui.model', $('#model').value); } catch (e) {} };
+$('#model').onchange = () => { try { localStorage.setItem('forkui.model', $('#model').value); } catch (e) {} postDefaults({ default_model: $('#model').value || null }); };
 try { $('#perm').value = localStorage.getItem('forkui.perm') || ''; } catch (e) {}
-document.querySelectorAll('select.permPick').forEach(sel => sel.addEventListener('change', () => { try { localStorage.setItem('forkui.perm', sel.value); } catch (e) {} }));
-$('#threadModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#threadModel').value); } catch (e) {} };
+document.querySelectorAll('select.permPick').forEach(sel => sel.addEventListener('change', () => { try { localStorage.setItem('forkui.perm', sel.value); } catch (e) {} postDefaults({ default_preset: sel.value || 'settings' }); }));
+$('#threadModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#threadModel').value); } catch (e) {} postDefaults({ default_model: $('#threadModel').value || null }); };
+// Defaults live in the app database (app_setting); the old localStorage values are moved there once.
+function postDefaults(o) { return fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(o) }).catch(() => {}); }
+async function syncDefaults() {
+  try {
+    const s = await (await fetch('/api/settings')).json();
+    if (!s.ui_defaults_migrated) {
+      let m = '', p = '';
+      try { m = localStorage.getItem('forkui.model') || ''; p = localStorage.getItem('forkui.perm') || ''; } catch (e) {}
+      s.default_model = m || null; s.default_preset = p || 'settings';
+      await postDefaults({ default_model: s.default_model, default_preset: s.default_preset, ui_defaults_migrated: true });
+    }
+    setSelect($('#model'), s.default_model || '');
+    $('#perm').value = s.default_preset && s.default_preset !== 'settings' ? s.default_preset : '';
+  } catch (e) {}
+}
+syncDefaults();
 $('#launch').onchange = () => { $('#go').textContent = $('#launch').value === 'inline' ? 'Ask here' : 'Start session'; };
 $('#question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') $('#go').click(); });
 
@@ -813,19 +1072,24 @@ $('#go').onclick = async () => {
   const res = $('#result'); res.style.display = 'block'; res.innerHTML = 'Writing forked transcript…';
   try {
     const r = await fetch('/api/fork', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ path: state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
+      body: JSON.stringify({ path: state.forkPath || state.current.path, line: state.cut, uuid: state.cutUuid, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     loadSessions();
-    state.forks.push({ id: out.id, line: state.cut, selection: state.selection, offset: state.offset, question: q, model: $('#model').value, created: Date.now() / 1000 });
-    const msgEl = document.querySelector(`#transcript .msg[data-line="${state.cut}"]`);
-    if (msgEl) {
-      let wrap = msgEl.querySelector('.threads');
-      if (!wrap) { wrap = document.createElement('div'); wrap.className = 'threads'; msgEl.appendChild(wrap); }
-      const f = state.forks[state.forks.length - 1], n = wrap.children.length + 1;
-      anchorSelection(msgEl, f, n); wrap.appendChild(makeChip(f, n));
+    const f = { id: out.id, line: state.cut, selection: state.selection, offset: state.offset, question: q, model: $('#model').value, created: Date.now() / 1000, source: state.forkParent };
+    if (!state.forkPath) {
+      state.forks.push(f);
+      const msgEl = document.querySelector(`#transcript .msg[data-line="${state.cut}"]`);
+      if (msgEl) {
+        let wrap = msgEl.querySelector('.threads');
+        if (!wrap) { wrap = document.createElement('div'); wrap.className = 'threads'; msgEl.appendChild(wrap); }
+        const n = wrap.children.length + 1; anchorSelection(msgEl, f, n); wrap.appendChild(makeChip(f, n));
+      }
     }
-    if (out.launched === 'inline' || out.launched === 'warp' || out.launched === 'terminal') { openThread(out.id); }
+    if (out.launched === 'inline' || out.launched === 'warp' || out.launched === 'terminal') {
+      if (state.forkParent) state.threadStack = [...(state.threadStack || []), state.forkParent];  // nested: parent stays on the stack
+      openThread(out.id, true);
+    }
     else { res.innerHTML = `<span class="ok">✓ Forked as ${out.id.slice(0, 8)}…</span> Not launched. Run this yourself:<code>${esc(out.command)}</code>`; }
   } catch (e) {
     res.innerHTML = `<span class="err">✗ ${esc(e.message)}</span>`;
@@ -833,7 +1097,337 @@ $('#go').onclick = async () => {
   btn.disabled = false; btn.textContent = 'Ask here';
 };
 
+// ------------------------------------------------------------ tree view (docs/features/tree-view.md)
+// One card per session of the current session's fork family. Layout: d3.tree (d3-hierarchy,
+// Buchheim/Walker's linear-time Reingold-Tilford) for the horizontal order and spacing, rows by depth.
+// Pan/zoom: d3.zoom. Edges: d3.linkVertical. Data: GET /api/tree, polled while the tree is open.
+const tree = { open: false, root: null, current: null, nodes: {}, order: [], cards: {}, poll: null, busy: false, zoom: null, k: 1, saved: null, fitted: false };
+const TREE = { gapX: 22, gapY: 56, expandMsgs: 4, pollMs: 2000, farBelow: 0.45 };
+function isTreeOpen() { return tree.open; }
+const postJSON = (url, body) => fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) })
+  .then(async r => ({ status: r.status, out: await r.json().catch(() => ({ error: 'HTTP ' + r.status })) }));
+
+function setupZoom() {
+  if (tree.zoom || !window.d3) return;
+  const stage = d3.select('#tvStage');
+  tree.zoom = d3.zoom().scaleExtent([0.04, 2.5])
+    .filter(e => {
+      if (e.type === 'wheel') return e.ctrlKey || !e.target.closest('.tmsgs, textarea, .tc-status, .quote');
+      if (e.target.closest && e.target.closest('.tcard') && !e.target.closest('.tc-big')) return false;   // text selection and buttons inside cards
+      return !e.button;
+    })
+    .on('zoom', e => {
+      const t = e.transform; tree.k = t.k;
+      $('#tvWorld').style.transform = `translate(${t.x}px,${t.y}px) scale(${t.k})`;
+      $('#tvWorld').classList.toggle('far', t.k < TREE.farBelow); $('#tvWorld').style.setProperty('--k', t.k);
+    });
+  stage.call(tree.zoom).on('dblclick.zoom', null);
+}
+
+async function openTree(id) {
+  id = id || (state.current && state.current.id); if (!id || tree.open) return;
+  if (!window.d3) { alert('d3 failed to load (static/vendor/d3.min.js)'); return; }
+  setupZoom();
+  const t = $('#transcript'), tb = $('#forkPanel .body:not([style*="none"])');
+  tree.saved = { scroll: t.scrollTop, panelScroll: tb ? tb.scrollTop : null, panelEl: tb };
+  tree.open = true; tree.main = id; tree.current = (state.thread && id === (state.current && state.current.id)) ? state.thread : id; tree.fitted = false; tree.cards = {}; tree.nodes = {}; tree.order = [];
+  $('#tvCards').innerHTML = ''; $('#tvLinks').innerHTML = ''; $('#tvName').textContent = 'loading…'; $('#tvCount').textContent = '';
+  fab.style.display = 'none';
+  $('#app').classList.add('treeing');
+  await treePoll(id);
+  if (!tree.open) return;
+  tree.poll = setInterval(() => treePoll(), TREE.pollMs);
+}
+function closeTree(opts = {}) {
+  if (!tree.open) return;
+  tree.open = false; clearInterval(tree.poll); tree.poll = null; fab.style.display = 'none';
+  $('#app').classList.remove('treeing');
+  $('#tvCards').innerHTML = ''; tree.cards = {};
+  if (opts.restore === false) return;
+  // previous main screen: same session, same scroll; pick up what was sent from the tree meanwhile
+  const sv = tree.saved || {};
+  const t = $('#transcript'); t.style.scrollBehavior = 'auto'; t.scrollTop = sv.scroll || 0; t.style.scrollBehavior = '';
+  if (sv.panelEl && sv.panelScroll != null) sv.panelEl.scrollTop = sv.panelScroll;
+  if (state.current) refreshCurrent().then(() => { t.style.scrollBehavior = 'auto'; t.scrollTop = sv.scroll || 0; t.style.scrollBehavior = ''; updateJump(); });
+  loadSessions();
+}
+$('#treeBtn').onclick = () => openTree();
+$('#tvClose').onclick = () => closeTree();
+$('#tvFit').onclick = () => treeFit();
+$('#tvFocus').onclick = () => treeFocus(tree.current);
+$('#tvZoomIn').onclick = () => treeZoomBy(1.25);
+$('#tvZoomOut').onclick = () => treeZoomBy(0.8);
+
+async function treePoll(id) {
+  if (tree.busy) return; tree.busy = true;
+  try {
+    const at = Date.now();
+    const r = await fetch('/api/tree?id=' + encodeURIComponent(id || tree.root || tree.current));
+    const data = await r.json();
+    if (!tree.open) return;
+    if (data.error) { $('#tvName').textContent = '✗ ' + data.error; return; }
+    tree.reqAt = at; renderTree(data);
+  } catch (e) {} finally { tree.busy = false; }
+}
+
+function renderTree(data) {
+  tree.root = data.root_id;
+  const prev = tree.nodes; tree.nodes = {}; data.nodes.forEach(n => tree.nodes[n.id] = n);
+  const root = tree.nodes[data.root_id];
+  $('#tvName').textContent = root ? root.title : '';
+  $('#tvCount').textContent = `${data.nodes.length} session${data.nodes.length === 1 ? '' : 's'} · ${data.nodes.filter(n => n.running).length} running`;
+  let changed = false;
+  // keep the sidebar in step with the tree: a new or removed fork, or a run starting / ending (also from elsewhere)
+  const first = !Object.keys(prev).length;
+  if (!first && (data.nodes.some(n => !prev[n.id] || prev[n.id].running !== n.running) || Object.keys(prev).some(id => !tree.nodes[id]))) loadSessions();
+  for (const id of Object.keys(tree.cards)) if (!tree.nodes[id]) { tree.cards[id].el.remove(); delete tree.cards[id]; changed = true; }
+  for (const n of data.nodes) {
+    let c = tree.cards[n.id];
+    if (!c) { c = makeCard(n); changed = true; if (tree.fitted) flash(c); }
+    const old = prev[n.id];
+    if (!old || JSON.stringify(old) !== JSON.stringify(n)) { fillCard(c, n); changed = true; }
+    // a running card or one whose messages changed refreshes its expanded messages / composer status
+    const key = `${n.message_count}|${n.running}|${n.last_message_preview}|${n.last_run_status}`;
+    if (c.key !== undefined && c.key !== key && (c.expanded || c.sending)) loadCardMsgs(c);
+    // a send is over once a poll that started after it sees no active run (the run row exists before the POST returns)
+    if (c.sending && !n.running && tree.reqAt > c.sentAt) { c.sending = false; c.pendingQ = null; setCardStatus(c, ''); loadCardMsgs(c); loadSessions(); }
+    c.key = key;
+  }
+  const order = data.nodes.map(n => n.id + '<' + n.children.join(',')).join(';');
+  if (order !== tree.order) { tree.order = order; changed = true; }
+  if (changed) treeLayout();
+  if (!tree.fitted) { tree.fitted = true; treeFit(false); }
+}
+
+function makeCard(n) {
+  const el = document.createElement('div'); el.className = 'tcard'; el.dataset.id = n.id;
+  el.innerHTML = `<div class="tc-big"></div><div class="tc-sum"></div>
+    <div class="tc-acts"><button data-a="open" title="Show this session on the main screen">Open</button><button data-a="expand" title="Show the last messages here">Expand ▾</button><button data-a="send" title="Continue this session from here">Send</button></div>
+    <div class="tc-exp" hidden><div class="hint"></div><div class="tmsgs"></div></div>
+    <div class="tc-fork" hidden></div>
+    <div class="tc-send" hidden>
+      <textarea id="tcta-${n.id}" placeholder="Continue this session… (⌘⏎) Paste or drop images."></textarea>
+      <div class="attach" id="tcta-${n.id}Attach"></div>
+      <div class="row"><button class="btn primary" data-a="go">Send</button><select class="permPick" title="Permissions for this reply"></select><select class="modelPick" title="Model for this reply"></select></div>
+    </div>
+    <div class="tc-status status"></div>`;
+  const c = { id: n.id, el, expanded: false, sending: false, path: null };
+  tree.cards[n.id] = c;
+  const s = byId()[n.id] || {}, pref = s.fork || {};
+  const perm = el.querySelector('.tc-send select.permPick'), model = el.querySelector('.tc-send select.modelPick');
+  perm.innerHTML = $('#continuePerm').innerHTML; model.innerHTML = $('#continueModel').innerHTML;
+  perm.value = pref.perm || $('#perm').value; setSelect(model, pref.model || $('#model').value);
+  const ta = el.querySelector('textarea'); wireAttach(ta);
+  ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') cardSend(c); });
+  el.addEventListener('click', e => {
+    if (e.target.closest('.tc-big')) { treeFocus(c.id); return; }   // zoomed far out: a click zooms in on the card
+    const b = e.target.closest('button[data-a]'); if (!b) return;
+    const a = b.dataset.a;
+    if (a === 'open') treeOpenSession(c.id);
+    else if (a === 'expand') toggleExpand(c);
+    else if (a === 'send') toggleSend(c);
+    else if (a === 'go') cardSend(c);
+  });
+  el.addEventListener('mouseenter', () => hotPath(c.id, true));
+  el.addEventListener('mouseleave', () => hotPath(c.id, false));
+  $('#tvCards').appendChild(el);
+  return c;
+}
+
+function fillCard(c, n) {
+  const el = c.el;
+  el.classList.toggle('root', !n.parent_id);
+  el.classList.toggle('current', n.id === tree.current);
+  el.classList.toggle('mainsession', n.id === tree.main && tree.main !== tree.current);
+  el.classList.toggle('running', !!n.running);
+  el.classList.toggle('failed', !!n.last_run_failed);
+  el.dataset.running = n.running ? '1' : '0';
+  el.dataset.lastRunStatus = n.last_run_status || '';
+  el.dataset.effectiveLastInteractedAt = n.effective_last_interacted_at ?? '';
+  const when = n.last_interacted_at ?? n.effective_last_interacted_at;
+  const flags = (n.id === tree.current ? `<span class="tc-flag cur" title="${tree.current === tree.main ? 'the session open on the main screen' : 'the thread open in the thread panel'}">◉ current</span>` : '')
+    + (n.id === tree.main && tree.main !== tree.current ? '<span class="tc-flag main" title="the session open on the main screen (the current node is the thread open beside it)">▣ main</span>' : '')
+    + (n.running ? '<span class="tc-flag run" title="a run is active">● running</span>' : '')
+    + (n.last_run_failed ? `<span class="tc-flag fail" title="last run: ${esc(n.last_run_status)}">✗ failed</span>` : '');
+  const kind = n.parent_id ? `fork${n.cut_line != null ? ' · cut L' + n.cut_line : ''}` : 'root';
+  el.querySelector('.tc-sum').innerHTML = `
+    <div class="tc-head"><span class="tc-kind">${kind}</span><span class="tc-flags">${flags}</span></div>
+    <div class="tc-title" title="${esc(n.title)}">${esc(n.title)}</div>
+    <div class="tc-meta" title="last interacted: ${esc(fmtFull(n.last_interacted_at))}\neffective (incl. forks): ${esc(fmtFull(n.effective_last_interacted_at))}">
+      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span></div>
+    ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
+    ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
+  el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';
+  el.querySelector('.tc-big').innerHTML = flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title);
+  if (n.running) setCardStatus(c, 'Claude is working…', 'work');
+  else if (!c.sending && el.querySelector('.tc-status.work')) setCardStatus(c, '');
+}
+// Previews are markdown source; show them as plain text (rendered by marked, then its text), for roots and forks alike.
+function plainText(src) { const d = document.createElement('div'); d.innerHTML = md(src); d.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, tr').forEach(b => b.append(' ')); return d.textContent.replace(/\s+/g, ' ').trim(); }
+function setCardStatus(c, text, cls) { const st = c.el.querySelector('.tc-status'); st.className = 'tc-status status' + (cls ? ' ' + cls : ''); st.textContent = text || ''; }
+function flash(c) { c.el.classList.add('fresh'); setTimeout(() => c.el.classList.remove('fresh'), 4000); }
+
+// Highlight the edges from the root to a hovered card.
+function hotPath(id, on) {
+  $('#tvLinks').querySelectorAll('path').forEach(p => p.classList.remove('hot'));
+  if (!on) return;
+  for (let cur = tree.nodes[id], g = 0; cur && cur.parent_id && g++ < 64; cur = tree.nodes[cur.parent_id]) {
+    const p = $('#tvLinks').querySelector(`path[data-child="${cur.id}"]`); if (p) p.classList.add('hot');
+  }
+}
+
+function treeLayout() {
+  const root = tree.nodes[tree.root]; if (!root) return;
+  const size = {};
+  for (const [id, c] of Object.entries(tree.cards)) size[id] = { w: c.el.offsetWidth, h: c.el.offsetHeight };
+  const h = d3.hierarchy(root, n => n.children.map(id => tree.nodes[id]).filter(Boolean));
+  // nodeSize 1×1 and a separation in pixels: neighbours are spaced by their actual card widths (expanded cards are wider).
+  d3.tree().nodeSize([1, 1]).separation((a, b) => (size[a.data.id].w + size[b.data.id].w) / 2 + TREE.gapX * (a.parent === b.parent ? 1 : 2))(h);
+  const rowH = [];
+  h.each(d => { rowH[d.depth] = Math.max(rowH[d.depth] || 0, size[d.data.id].h); });
+  const rowY = [0]; for (let i = 1; i < rowH.length; i++) rowY[i] = rowY[i - 1] + rowH[i - 1] + TREE.gapY;
+  let minX = Infinity, maxX = -Infinity;
+  h.each(d => { minX = Math.min(minX, d.x - size[d.data.id].w / 2); maxX = Math.max(maxX, d.x + size[d.data.id].w / 2); });
+  const pos = {};
+  h.each(d => { const s = size[d.data.id]; pos[d.data.id] = { x: d.x - minX - s.w / 2, y: rowY[d.depth], w: s.w, h: s.h }; });
+  for (const [id, p] of Object.entries(pos)) { const el = tree.cards[id].el; el.style.left = p.x + 'px'; el.style.top = p.y + 'px'; }
+  tree.bounds = { w: maxX - minX, h: rowY[rowY.length - 1] + rowH[rowH.length - 1] };
+  tree.pos = pos;
+  const link = d3.linkVertical().x(p => p[0]).y(p => p[1]);
+  const svg = $('#tvLinks'); svg.setAttribute('width', tree.bounds.w); svg.setAttribute('height', tree.bounds.h);
+  svg.innerHTML = h.links().map(l => {
+    const a = pos[l.source.data.id], b = pos[l.target.data.id];
+    return `<path data-child="${l.target.data.id}" d="${link({ source: [a.x + a.w / 2, a.y + a.h], target: [b.x + b.w / 2, b.y] })}"></path>`;
+  }).join('');
+}
+
+function treeFit(animate = true) {
+  if (!tree.bounds || !tree.zoom) return;
+  const st = $('#tvStage'), W = st.clientWidth, H = st.clientHeight, pad = 40;
+  const k = Math.min(1, (W - 2 * pad) / tree.bounds.w, (H - 2 * pad) / tree.bounds.h);
+  const t = d3.zoomIdentity.translate((W - tree.bounds.w * k) / 2, Math.max(pad, (H - tree.bounds.h * k) / 2)).scale(k);
+  (animate ? d3.select(st).transition().duration(300) : d3.select(st)).call(tree.zoom.transform, t);
+}
+function treeFocus(id) {
+  const p = tree.pos && tree.pos[id]; if (!p) return;
+  const st = $('#tvStage'), k = Math.max(tree.k, 1);
+  const t = d3.zoomIdentity.translate(st.clientWidth / 2 - (p.x + p.w / 2) * k, Math.min(60, st.clientHeight / 2 - (p.y + p.h / 2) * k)).scale(k);
+  d3.select(st).transition().duration(300).call(tree.zoom.transform, t);
+}
+function treeZoomBy(f) { if (tree.zoom) d3.select('#tvStage').transition().duration(200).call(tree.zoom.scaleBy, f); }
+
+async function treeOpenSession(id) {
+  let s = byId()[id];
+  if (!s) { await loadSessions(); s = byId()[id]; }
+  const n = tree.nodes[id] || {};
+  closeTree({ restore: false });
+  // sidebar at that session's level (its threads listed), like clicking it in the sidebar
+  state.navParent = id;
+  openSession(s || { id, title: n.title || id, path: null, fork: n.parent_id ? { source: n.parent_id } : null });
+}
+
+async function toggleExpand(c, force) {
+  c.expanded = force ?? !c.expanded;
+  c.el.querySelector('.tc-exp').hidden = !c.expanded;
+  c.el.querySelector('[data-a=expand]').textContent = c.expanded ? 'Collapse ▴' : 'Expand ▾';
+  c.el.querySelector('[data-a=expand]').classList.toggle('on', c.expanded);
+  syncWide(c);
+  if (c.expanded) await loadCardMsgs(c); else treeLayout();
+}
+function toggleSend(c, force) {
+  const box = c.el.querySelector('.tc-send'); box.hidden = !(force ?? box.hidden);
+  c.el.querySelector('[data-a=send]').classList.toggle('on', !box.hidden);
+  syncWide(c); treeLayout();
+  if (!box.hidden) box.querySelector('textarea').focus({ preventScroll: true });
+}
+function syncWide(c) {
+  c.el.classList.toggle('wide', c.expanded || !c.el.querySelector('.tc-fork').hidden);
+}
+
+// The node's own messages (a fork's copied prefix is left out), as in the thread panel; the last few render with markdown.
+async function loadCardMsgs(c) {
+  let t;
+  try { t = await (await fetch('/api/thread?id=' + encodeURIComponent(c.id))).json(); } catch (e) { return; }
+  if (!tree.cards[c.id] || t.error && !t.messages) return;
+  c.path = t.fork && t.fork.path;
+  if (!c.sending && !t.running && t.error) setCardStatus(c, '✗ last run failed: ' + t.error, 'err');
+  if (!c.expanded) { treeLayout(); return; }
+  const box = c.el.querySelector('.tmsgs'), all = t.messages || [];
+  const keep = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const from = Math.max(0, all.length - TREE.expandMsgs);
+  c.el.querySelector('.tc-exp .hint').textContent = all.length
+    ? `last ${all.length - from} of ${all.length} message${all.length === 1 ? '' : 's'}${t.fork && t.fork.source ? ' after the fork' : ''} · highlight text to fork · Open for the full transcript`
+    : 'no messages of its own yet';
+  box.innerHTML = '';
+  all.slice(from).forEach((m, i) => {
+    const d = renderMessage(m, { stripPreamble: from + i === 0 && !!(t.fork && t.fork.source) });
+    (t.forks || []).filter(f => f.line === m.line).forEach((f, k) => anchorSelection(d, f, k + 1));
+    d.querySelectorAll('mark.anchor').forEach(mk => { mk.onclick = e => { e.stopPropagation(); treeFocus(mk.dataset.fork); }; });
+    box.appendChild(d);
+  });
+  // the question just sent shows at once, until the transcript has it (Claude Code writes it when the run starts)
+  const lastUser = [...all].reverse().find(m => m.role === 'user');
+  const has = lastUser && lastUser.blocks.some(b => b.type === 'text' && b.text.trim() === (c.pendingQ || {}).text);
+  if (c.pendingQ && !has) {
+    const d = renderMessage({ role: 'user', line: -1, uuid: '', ts: new Date(c.sentAt).toISOString(), blocks: [{ type: 'text', text: c.pendingQ.text + (c.pendingQ.images ? `\n\n_(${c.pendingQ.images} image${c.pendingQ.images === 1 ? '' : 's'})_` : '') }] });
+    d.classList.add('pending'); d.querySelector('.role span').textContent = 'You · sent'; box.appendChild(d);
+  } else if (has) c.pendingQ = null;
+  if (keep || c.pendingQ) box.scrollTop = box.scrollHeight;
+  treeLayout();
+}
+
+// Send from a card: the same endpoints as the main composer (root) and the thread follow-up (fork).
+async function cardSend(c) {
+  const ta = c.el.querySelector('.tc-send textarea'), q = ta.value.trim(); if (!q) { ta.focus(); return; }
+  const n = tree.nodes[c.id] || {};
+  const btn = c.el.querySelector('[data-a=go]'); btn.disabled = true;
+  const body = { id: c.id, question: q, model: c.el.querySelector('.tc-send .modelPick').value,
+                 perm: c.el.querySelector('.tc-send .permPick').value, images: takeImages(ta.id) };
+  const { status, out } = await postJSON(n.parent_id ? '/api/thread/ask' : '/api/continue', body);
+  if (out.error) {
+    btn.disabled = false;
+    setCardStatus(c, status === 409 ? `✗ A run is already active on this session (409): ${out.error}` : '✗ ' + out.error, 'err');
+    return;
+  }
+  btn.disabled = false;  // stays usable: a second send while running is answered 409 and shown here
+  ta.value = ''; c.sending = true; c.sentAt = Date.now(); c.pendingQ = { text: q, images: body.images.length }; setCardStatus(c, 'Claude is working…', 'work');
+  c.el.classList.add('running');
+  if (!c.expanded) toggleExpand(c, true); else loadCardMsgs(c);
+  loadSessions(); treePoll();
+}
+
+// Fork from text highlighted in a card's expanded messages: the existing fork flow (POST /api/fork), answered inline.
+function cardFork(p) {
+  const c = tree.cards[p.card]; if (!c) return;
+  const box = c.el.querySelector('.tc-fork'); box.hidden = false; syncWide(c);
+  box.innerHTML = `<div class="hint">fork from the highlighted passage</div><div class="quote"></div>
+    <textarea id="tcfk-${c.id}" placeholder="Your question about this passage… (⌘⏎) Paste or drop images."></textarea>
+    <div class="attach" id="tcfk-${c.id}Attach"></div>
+    <div class="row"><button class="btn primary" data-f="go">Ask here</button><button class="btn" data-f="cancel">Cancel</button><select class="permPick"></select><select class="modelPick"></select></div>`;
+  box.querySelector('.quote').textContent = p.text;
+  const perm = box.querySelector('.permPick'), model = box.querySelector('.modelPick');
+  perm.innerHTML = $('#continuePerm').innerHTML; model.innerHTML = $('#continueModel').innerHTML;
+  perm.value = $('#perm').value; setSelect(model, $('#model').value);
+  const ta = box.querySelector('textarea'); wireAttach(ta);
+  const go = async () => {
+    const q = ta.value.trim(); if (!q) { ta.focus(); return; }
+    const b = box.querySelector('[data-f=go]'); b.disabled = true; b.textContent = 'Forking…';
+    const { out } = await postJSON('/api/fork', { path: p.path, line: p.line, uuid: p.uuid, selection: p.text, offset: p.offset, role: p.role,
+      question: q, launch: 'inline', model: model.value, perm: perm.value, images: takeImages(ta.id) });
+    if (out.error) { b.disabled = false; b.textContent = 'Ask here'; setCardStatus(c, '✗ ' + out.error, 'err'); return; }
+    box.hidden = true; box.innerHTML = ''; syncWide(c);
+    setCardStatus(c, `✓ forked as ${out.id.slice(0, 8)}… (new card below)`, '');
+    loadSessions(); await treePoll(); loadCardMsgs(c);
+  };
+  box.querySelector('[data-f=go]').onclick = go;
+  box.querySelector('[data-f=cancel]').onclick = () => { box.hidden = true; box.innerHTML = ''; syncWide(c); treeLayout(); };
+  ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') go(); });
+  treeLayout(); ta.focus({ preventScroll: true });
+}
+
 loadSessions();
+// Sessions used in a terminal move up after the next scan; pick that up when the window regains focus.
+window.addEventListener('focus', () => loadSessions());
 </script>
 </body>
 </html>

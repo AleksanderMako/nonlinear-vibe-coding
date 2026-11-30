@@ -7,6 +7,140 @@ and start a new Claude session that continues from exactly that point.
 
     ./run.sh            # native window (pywebview)
     ./run.sh --browser  # same UI in your default browser
+    .venv/bin/python server.py [--port 8765]   # server only, open http://127.0.0.1:8765
+
+`run.sh` creates `.venv` and installs `requirements.txt` when needed
+(`.venv/bin/python -m pip install -r requirements.txt`; `requirements-dev.txt`
+adds pytest and datasette). Several copies may run at once (window, browser,
+`server.py`): they share one database safely.
+
+## Persistence
+
+Everything the app knows lives in one SQLite database (schema and rationale:
+`docs/data-model/03-design-final.md`, DDL `docs/data-model/03-schema.sql`):
+
+- **Claude Code's files are ingested, never modified.** `~/.claude/projects`
+  transcripts (and subagent transcripts), `sessions-index.json`,
+  `history.jsonl`, settings, `CLAUDE.md` and memory files and process locks
+  are read incrementally (only new complete lines of a growing transcript;
+  a rewritten file is re-ingested). A full sweep runs every 60 s; sessions
+  with a running reply are tailed every 2 s, and opening a session or thread
+  picks up new lines immediately.
+- **The database is the archive.** Claude Code deletes transcripts after about
+  30 days; their rows stay, the session stays in the list and its transcript
+  still renders. That is why the database is backed up.
+- **The app's own data** (threads/forks, anchors, prompts, runs with their
+  output, per-thread model and permission choices, defaults) is stored only
+  there.
+
+### Where
+
+| What | Default | Override |
+|---|---|---|
+| app data directory | `~/Library/Application Support/claude-session-forks/` | `CLAUDE_FORKS_HOME` |
+| database | `<app data>/forks.db` (WAL: also `-wal`, `-shm`) | `CLAUDE_FORKS_DB` |
+| Claude Code data read | `~/.claude` | `CLAUDE_FORKS_CLAUDE_DIR` (fixtures; runs then get `CLAUDE_CONFIG_DIR`) |
+| legacy `forks.json` / `prompts/` | the repo directory | `CLAUDE_FORKS_LEGACY_DIR` |
+| run output | `<app data>/runs/<run-uuid>.out/.err` (stream-json) | |
+| backups | `<app data>/backups/forks-YYYYMMDD.db` (7 kept) | |
+| app-data exports | `<app data>/export/app-YYYYMMDD.json` (7 kept) | |
+
+The database is deliberately outside the repo and outside synced folders
+(a synced `-wal` file can corrupt it); `.gitignore` excludes `*.db*`.
+
+### First start, backups, recovery
+
+On start the app checks the database (`PRAGMA quick_check`), applies
+migrations (`forks/migrations`, yoyo-migrations), registers itself, imports
+the legacy `forks.json` and `prompts/` once (then renames `forks.json` to
+`forks.json.migrated`; both stay as a last-resort recovery source and are not
+read again), scans `~/.claude` in the background (about 30 s the first time,
+well under a second afterwards) and takes a backup when the last one is more
+than a day old (then daily while running).
+
+If the database is damaged or missing at start, it is moved aside as
+`forks.db.corrupt-<timestamp>` and rebuilt from, in this order: the newest
+healthy backup; otherwise the newest export (`export/app-*.json`, the app's
+own rows) plus a fresh scan; otherwise the legacy files plus a fresh scan.
+Exports are tried newest first and an unreadable one is skipped with a warning;
+the rebuilt database replaces the damaged one only when complete, so the app
+always starts. Conversations whose transcripts Claude Code already deleted only
+come back from a backup.
+
+Search covers your prompts (including slash commands), Claude's replies and
+thinking. Tool output is indexed only after `POST /api/settings
+{"index_tool_output": true}`, which also indexes the tool output already
+ingested (setting it to false removes it again).
+
+### Commands
+
+    .venv/bin/python -m forks ingest        # full (incremental) scan now; alias: rescan
+    .venv/bin/python -m forks health [--full]   # integrity, FTS, orphans, counts; exit 1 if not ok
+    .venv/bin/python -m forks backup        # backup + export now
+    .venv/bin/python -m forks search WORDS  # full-text search (prompts, replies, thinking)
+    .venv/bin/python -m forks export FILE   # app rows as JSON
+    .venv/bin/python -m forks purge [--yes] # drop archived rows of deleted transcripts no thread uses
+    .venv/bin/python -m forks paths         # print the locations in use
+    .venv/bin/python -m pytest tests        # test suite (fixtures in tests/fixtures)
+
+HTTP equivalents while the app runs: `GET /api/health`, `GET /api/search?q=`,
+`POST /api/ingest`, `POST /api/backup` (all endpoints:
+`docs/data-model/04-interface.md`). To browse the database:
+`.venv/bin/datasette "$HOME/Library/Application Support/claude-session-forks/forks.db"`.
+For ad-hoc writes with the macOS `sqlite3` CLI run `PRAGMA trusted_schema=ON;`
+first (the full-text index is maintained by triggers).
+
+## Navigating sessions
+
+The left panel is a drill-down tree. It starts with root sessions. Opening one
+shows it on the main screen and lists its threads in the panel; opening a
+thread shows that thread and lists its own threads, and so on. BACK and the
+breadcrumb climb back up; the breadcrumb entries are clickable. Typing in the
+filter box searches flat across every level. When a fork is opened as the main
+view, the messages inherited from its parent are collapsed behind a toggle.
+
+Every level of the panel (roots, a session's threads, search results) is
+ordered by when you last interacted with a session or anything forked from it:
+its last own message (a fork's copied history does not count), the start or
+end of the app's last run on it, or the last time you opened it here (opening
+a session or a thread is recorded in the database, so the order survives
+restarts and is part of backups). A parent therefore sits where its most
+recently touched thread would. Hover an item to see its own and its effective
+time; a session used in a terminal moves up after the next scan.
+
+## Explore as tree
+
+**Explore as tree** in the header of an open session (shortcut: **T**, when
+no text box has focus) replaces the main screen with the whole conversation
+family of that session: the root at the top, every fork as a child card,
+forks of forks below, edges from parent to fork. Siblings are ordered left to
+right by last interaction (the same order as the sidebar). The session you came
+from is highlighted (**◉ current**). The layout is d3's tree layout
+(`d3.tree`, vendored in `static/vendor/d3.min.js`, see `static/vendor/VERSIONS`).
+
+- **Navigate:** drag the background to pan, mouse wheel or pinch to zoom,
+  `+`/`−`, **Fit** (key **F**) shows the whole tree (it fits on open),
+  **Current** (key **C**) centres the highlighted card at 100%. Zoomed far out,
+  cards show only their title in large type; click one to zoom in on it.
+- **Cards** show the title, time of the last interaction, the model of the
+  last reply, the message count, for forks the highlighted passage they were
+  forked from and the cut line, a preview of the last message, **● running**
+  while a run is active and **✗ failed** when the last run failed.
+- **Open** shows that session on the main screen and the sidebar at its level
+  (like clicking it in the sidebar; counts as opening it).
+- **Expand** shows the last four messages of the card (a fork's own messages,
+  after the cut) with markdown; **Collapse** hides them again.
+- **Send** opens a composer on the card (model, permissions, paste or drop
+  images, ⌘⏎) that continues that session, exactly like the main composer
+  (root) or the thread follow-up (fork). The card shows running and then the
+  reply; several cards can run at once, a second send on a running card is
+  refused with a message on the card.
+- **Fork from a card:** highlight text in an expanded card, press **Fork from
+  here**, ask: the new fork appears under that card without a reload.
+- The tree polls every 2 s while open: running states, replies, new forks
+  (also ones made elsewhere) and the sibling order update live.
+- **Close** (or **T** / **Esc**) returns to the screen you came from: the same
+  session, scroll position and open thread panel.
 
 ## Threads: answers come back to the UI
 
@@ -17,6 +151,9 @@ thread panel, anchored to the highlighted message as a 💬 chip. Follow-ups in
 the panel run `claude -p --resume` on the same fork, so the thread keeps its
 context. "Open thread in Warp" hands the same session to a terminal; the panel
 keeps tailing the transcript, so replies from the terminal show up too.
+Each run is recorded (command, model, preset, exit status, cost reported by
+Claude Code, output, and which transcript lines it produced); only one run per
+session at a time, a second request is refused until the first finishes.
 Headless runs cannot show a permission prompt, so by default anything your
 settings do not already allow is denied (shell commands with variables are a
 common casualty). The **Perms** picker next to the model picker pre-approves
@@ -30,9 +167,18 @@ tools for that reply:
 | shell + edits + web | `acceptEdits` plus `--allowedTools Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch` | you want the thread to actually do work |
 | bypass all | `--dangerously-skip-permissions` | throwaway or sandboxed directories only |
 
-The choice is remembered per thread and as your default. A more permanent fix
+The choice is remembered per thread and as your default (both in the database). A more permanent fix
 is an allow list in the project's `.claude/settings.json` (for example
 `Bash(*)`), which applies to every run in that directory.
+
+## Nested threads (forking a fork)
+
+A thread is an ordinary session, so it can be forked too. Highlight text inside
+the thread panel and press "Fork from here": the new thread is cut from the
+parent thread's transcript at that message, and shows up as a numbered chip
+and inline mark inside the parent thread. The panel shows a breadcrumb trail
+(session › thread › thread) and a BACK button to climb up. In the sidebar,
+nested forks are indented one level per depth.
 
 ## New sessions and continuing in the app
 
@@ -52,8 +198,9 @@ write to the same transcript.
 
 Messages are rendered with [marked](https://github.com/markedjs/marked) in
 GFM mode (tables, nested lists, task lists, strikethrough, headings, quotes,
-links) and sanitised with DOMPurify. Both libraries are vendored in
-`static/vendor/` so the app works offline. Fork anchors are matched against
+links) and sanitised with DOMPurify. Both libraries (and d3 for the tree view)
+are vendored in `static/vendor/` (versions in `static/vendor/VERSIONS`) so the
+app works offline. Fork anchors are matched against
 the rendered text, so they survive the markdown transformation.
 
 ## Images
@@ -64,13 +211,16 @@ Thumbnails appear under the box and can be removed before sending. Images are
 sent as real image blocks: the backend switches that run to
 `--input-format stream-json` and writes the prompt plus images to stdin, which
 is the only headless path that carries images. They show inline in the thread
-afterwards (click to enlarge). Images only work with "answer in the app", not
+afterwards (click to enlarge). Images (yours and the copies Claude Code saves
+to its scratch directory) are copied into the database and served from
+`/api/attachment/<sha256>`, so they still show after `/private/tmp` is cleared. Images only work with "answer in the app", not
 with the Warp/Terminal launch, which can only pass a text prompt.
 
 ## Model picker
 
 Both the new-thread form and the follow-up box have a model dropdown. "Default"
-uses whatever your Claude settings say; the aliases (`fable`, `opus`, `sonnet`,
+uses whatever your Claude settings say (the app passes that model explicitly,
+because `claude --resume` on its own would keep the session's last model); the aliases (`fable`, `opus`, `sonnet`,
 `haiku`) always resolve to the latest of that family, and full IDs pin a
 version. The choice is passed as `claude --model` for that reply only, is
 remembered per thread for follow-ups, and every reply shows which model wrote
@@ -78,20 +228,29 @@ it. The list of models lives in `static/index.html` if you want to add one.
 
 ## How a fork works
 
-1. The UI lists every transcript under `~/.claude/projects/*/*.jsonl`, newest
-   message first, using `sessions-index.json` for titles.
+1. The UI lists every session in the database (every transcript ever seen
+   under `~/.claude/projects/*/*.jsonl`), newest message first, titled by
+   Claude Code's AI title (or custom title, the thread question for forks,
+   then the first prompt).
 2. Highlight text in a message and click **Fork from here**. Messages after the
    highlighted one are dimmed: they will not be part of the new session.
 3. Type your question and press **Start session** (or ⌘⏎). The backend:
-   - copies the transcript up to and including the highlighted message into a
-     new `<new-id>.jsonl` next to the original, rewriting `sessionId` and
-     dropping any tool call in the last message whose result would be missing;
-   - writes a prompt file quoting the highlighted passage plus your question;
-   - opens Warp (via a launch configuration in `~/.warp/launch_configurations`)
-     or Terminal.app running
-     `cd <project> && claude --resume <new-id> "$(cat prompt.txt)"`.
+   - ingests the parent transcript and checks the highlighted message is
+     still at that line (the request carries its id; otherwise 409);
+   - copies the transcript bytes up to and including the highlighted message
+     into a new `<new-id>.jsonl` next to the original, rewriting only
+     `sessionId` and dropping any tool call in the last message whose result
+     would be missing;
+   - records the thread (anchor, fork, prompt quoting the passage plus your
+     question, run) in the database;
+   - answers in the panel (`claude -p --resume <new-id> --output-format
+     stream-json --verbose ...`), or opens Warp (via a launch configuration in
+     `~/.warp/launch_configurations`) or Terminal.app running
+     `cd <project> && claude --resume <new-id> "$(cat <prompt file>)"`.
 4. The new session has the real conversation history (including tool calls and
    results) up to the fork point, so Claude answers in context. Forks appear in
-   the list with a **fork** badge; `forks.json` records where each came from.
+   the list with a **fork** badge; the database records where each came from.
+   Copies made outside the app (e.g. `claude --fork-session`) are detected
+   from their shared message ids.
 
 Original sessions are never modified.

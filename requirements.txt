@@ -1,0 +1,6 @@
+# Runtime dependencies (design 03-design-final.md §11.1). Install with:
+#   .venv/bin/python -m pip install -r requirements.txt
+pywebview==6.2.1
+yoyo-migrations==9.0.0
+PyYAML==6.0.4
+psutil==7.2.2

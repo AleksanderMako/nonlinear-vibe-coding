@@ -1,0 +1,1 @@
+{"model": "haiku", "cleanupPeriodDays": 30, "env": {"SECRET_TOKEN": "x"}, "permissions": {"allow": ["Bash(ls *)", "Read"], "deny": ["WebFetch"], "defaultMode": "default"}}
