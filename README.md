@@ -100,13 +100,13 @@ filter box searches flat across every level. When a fork is opened as the main
 view, the messages inherited from its parent are collapsed behind a toggle.
 
 Every level of the panel (roots, a session's threads, search results) is
-ordered by when you last interacted with a session or anything forked from it:
-its last own message (a fork's copied history does not count), the start or
-end of the app's last run on it, or the last time you opened it here (opening
-a session or a thread is recorded in the database, so the order survives
-restarts and is part of backups). A parent therefore sits where its most
-recently touched thread would. Hover an item to see its own and its effective
-time; a session used in a terminal moves up after the next scan.
+ordered by when you last **prompted** a session or anything forked from it:
+its last own prompt in the transcript (a fork's copied history does not
+count) or the start of the app's last prompted run on it. Replies, tool
+results and merely opening a session or a thread do not move it, so the order
+stays put while you browse. A parent sits where its most recently prompted
+thread would. Hover an item to see its own and its effective time; a session
+prompted in a terminal moves up after the next scan.
 
 ## Explore as tree
 

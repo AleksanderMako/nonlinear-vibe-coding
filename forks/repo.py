@@ -98,8 +98,9 @@ def list_sessions(conn):
             "last_interacted_at": _epoch(r["last_interacted_at"]),
             "effective_last_interacted_at": _epoch(r["effective_last_interacted_at"]),
         })
-    # Most recently touched first, a parent where its most recently touched descendant would be
-    # (feature: last-interacted ordering); ties (and unknowns, last) by mtime.
+    # Most recently prompted first, a parent where its most recently prompted descendant would be
+    # (feature: last-interacted ordering); ties (and unknowns, last) by mtime. Opening a session
+    # does not move it.
     out.sort(key=lambda s: (s["effective_last_interacted_at"] is not None, s["effective_last_interacted_at"] or 0,
                             s["mtime"] or 0), reverse=True)
     return out
@@ -107,7 +108,7 @@ def list_sessions(conn):
 
 def interaction(conn, session_id):
     """Own and effective last-interacted times of one session (epoch seconds, None if unknown)."""
-    r = conn.execute("""SELECT i.last_message_at, i.last_run_at, i.last_view_at, x.last_interacted_at,
+    r = conn.execute("""SELECT i.last_prompt_at, i.last_run_at, i.last_view_at, x.last_interacted_at,
                                x.effective_last_interacted_at
                         FROM v_session_interaction i JOIN v_session_effective x USING (session_id)
                         WHERE i.session_id = ?""", (session_id,)).fetchone()

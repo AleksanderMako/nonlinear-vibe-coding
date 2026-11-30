@@ -316,8 +316,8 @@ VIEW_KINDS = ("main", "thread")
 def record_view(conn, body, instance_id=None):
     """The user opened a session on the main screen ('main') or as a thread ('thread').
 
-    Appends a view_event row; it counts towards the session's last_interacted_at and, through
-    the fork lineage, every ancestor's effective_last_interacted_at.
+    Appends a view_event row for the record. Since migration 0004 a view does not count towards
+    last_interacted_at (only prompts do), so recording one does not change the ordering.
     """
     from . import repo
     sid = body.get("id") or body.get("session_id")

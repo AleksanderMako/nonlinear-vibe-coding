@@ -518,15 +518,15 @@ const state = { sessions: [], current: null, data: null, cut: null, selection: '
 async function loadSessions() {
   const r = await fetch('/api/sessions'); state.sessions = await r.json(); renderList();
 }
-// Every level is ordered by effective_last_interacted_at (own or any descendant's last message,
-// run or view), newest first; ties by mtime. The API already sorts; this keeps each level explicit.
+// Every level is ordered by effective_last_interacted_at (own or any descendant's last prompt:
+// a typed prompt in the transcript or a prompted run started here), newest first; ties by mtime.
+// Opening a session does not move it. The API already sorts; this keeps each level explicit.
 const effOf = s => s.effective_last_interacted_at ?? -Infinity;
 const byEffective = (a, b) => (effOf(b) - effOf(a)) || ((b.mtime || 0) - (a.mtime || 0));
-// Opening a session (main screen) or a thread records a view, then the list re-renders in the new order.
+// Opening a session (main screen) or a thread records a view for the record; views do not affect the order.
 async function recordView(id, kind) {
   try {
-    const r = await fetch('/api/view', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id, kind }) });
-    if (r.ok) await loadSessions();
+    await fetch('/api/view', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id, kind }) });
   } catch (e) {}
 }
 function fmtFull(t) { return t == null ? 'unknown' : new Date(t * 1000).toLocaleString([], {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}); }

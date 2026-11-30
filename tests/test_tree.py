@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 
 from conftest import A, B, C, D, E
-from test_last_interacted import add_view, fork_none
+from test_last_interacted import add_view, append_line, fork_none
 
 FIELDS = {"id", "parent_id", "title", "last_interacted_at", "effective_last_interacted_at", "last_model", "selection",
           "last_message_preview", "message_count", "running", "last_run_status", "cut_line"}
@@ -53,11 +53,17 @@ def test_tree_family(scanned, env):
     assert by[C]["selection"] and by[A]["selection"] is None
     assert by[C]["last_message_preview"] == "Quokkas smile." and by[C]["last_model"]
     assert by[A]["message_count"] > 0 and by[A]["running"] is False
-    # a view moves a sibling to the front
+    # a view does not move a sibling; a new prompt does
+    from forks.providers.claude_code import ingest
+    order_before = repo.tree(scanned, A)["nodes"][0]["children"]
     add_view(scanned, D, "2026-11-25T10:00:00.000Z", "thread")
+    assert repo.tree(scanned, A)["nodes"][0]["children"] == order_before
+    append_line(env.path(D), D, "d-p2", "2026-11-25T10:00:00.000Z", parent="r-4444", text="which file again?")
+    ingest.full_scan(scanned)
     order = repo.tree(scanned, A)["nodes"][0]["children"]
     assert order[0] == D
-    add_view(scanned, gc, "2026-11-26T10:00:00.000Z", "thread")
+    append_line(env.path(gc), gc, "gc-p1", "2026-11-26T10:00:00.000Z", parent="r-3333", text="grandchild prompt")
+    ingest.full_scan(scanned)
     order = repo.tree(scanned, D)["nodes"][0]["children"]
     assert order[0] == C   # inherited from its child
     # a session outside the family is not included; a lone root is its own family
