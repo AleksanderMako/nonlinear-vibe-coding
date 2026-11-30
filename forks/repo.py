@@ -194,13 +194,40 @@ def session_meta(conn, session_id):
 
 
 # ------------------------------------------------------------------ Q7 running state
+DENIAL_RE = re.compile(r"requires approval|was blocked\. For security|haven't granted it yet|Claude requested permissions")
+
+
+def denials(conn, session_id):
+    """Permission denials among the tool results of the latest prompted app run on the session.
+
+    A headless run cannot show an approval prompt, so a tool call that the permission preset
+    (or the settings) does not allow comes back as a tool result like "... requires approval",
+    "... was blocked. For security, ..." or "Claude requested permissions to ..., but you haven't
+    granted it yet". Counted per tool result; deniedSample is the first one, capped.
+    """
+    started = db.one(conn, """SELECT started_at FROM run WHERE session_id = ? AND prompt_id IS NOT NULL
+                              ORDER BY started_at DESC LIMIT 1""", session_id)
+    if not started:
+        return {"deniedCount": 0, "deniedSample": None}
+    hits, seen = [], set()
+    for r in conn.execute("""SELECT e.entry_id, b.text FROM entry e JOIN content_block b ON b.entry_id = e.entry_id
+                             WHERE e.session_id = ? AND e.thread_key = '' AND e.role = 'tool_result'
+                               AND e.timestamp >= ? AND b.block_type = 'tool_result' AND b.text IS NOT NULL
+                             ORDER BY e.seq, b.position""", (session_id, started)):
+        if r["entry_id"] not in seen and DENIAL_RE.search(r["text"]):
+            seen.add(r["entry_id"])
+            hits.append(r["text"])
+    return {"deniedCount": len(hits), "deniedSample": _cap(hits[0], 200) if hits else None}
+
+
 def activity(conn, session_id):
     r = conn.execute("""SELECT a.active_run_id, a.open_in_cli, a.last_run_status, a.last_run_stderr,
                                (SELECT result_status FROM run WHERE session_id = a.session_id ORDER BY started_at DESC LIMIT 1) AS rs,
                                (SELECT stdout FROM run WHERE session_id = a.session_id ORDER BY started_at DESC LIMIT 1) AS so
                         FROM v_session_activity a WHERE a.session_id = ?""", (session_id,)).fetchone()
     if r is None:
-        return {"running": False, "error": None, "openInCli": False, "lastRunStatus": None}
+        return {"running": False, "error": None, "openInCli": False, "lastRunStatus": None, "deniedCount": 0,
+                "deniedSample": None}
     error = None
     if r["last_run_status"] in ("failed", "lost", "killed", "launch_failed") and r["rs"] != "success":
         error = (r["last_run_stderr"] or "").strip()
@@ -208,7 +235,7 @@ def activity(conn, session_id):
             error = "the run ended while no app instance was watching it (exit code unknown)"
         error = (error or "claude exited with an error")[-2000:]
     return {"running": r["active_run_id"] is not None, "error": error, "openInCli": bool(r["open_in_cli"]),
-            "lastRunStatus": r["last_run_status"]}
+            "lastRunStatus": r["last_run_status"], **denials(conn, session_id)}
 
 
 # ------------------------------------------------------------------ Q4 chips / children

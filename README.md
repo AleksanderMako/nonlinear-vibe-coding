@@ -171,6 +171,13 @@ The choice is remembered per thread and as your default (both in the database). 
 is an allow list in the project's `.claude/settings.json` (for example
 `Bash(*)`), which applies to every run in that directory.
 
+When a reply ran into denials ("requires approval", "was blocked. For security, …", "you haven't
+granted it yet"), the app says so under the composer, in the thread panel and on the tree card
+once the run has ended, with the first denied call, so you can pick a wider preset for the next
+message. Every run on an existing session also passes `--add-dir` for the directories the
+session already worked in (the cwd of its history and `cd` targets of its shell commands), so a
+headless resume can keep reading and running there without the approval prompt it cannot show.
+
 ## Nested threads (forking a fork)
 
 A thread is an ordinary session, so it can be forked too. Highlight text inside

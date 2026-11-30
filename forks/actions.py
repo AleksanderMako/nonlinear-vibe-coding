@@ -8,6 +8,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import uuid
 
 from . import config, db, runs
@@ -108,7 +109,42 @@ def settings_model(conn, cwd):
     return None
 
 
-def _launch(conn, mgr, *, sid, prompt_id, target, mode, model, preset, cwd, prompt, image_blocks, transcript_path):
+CD_RE = re.compile(r"""(?:^|&&|\|\||;|\n)\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)""")
+MAX_ADD_DIRS = 8
+
+
+def session_dirs(conn, sid, cwd):
+    """Directories the session has already worked in besides cwd, passed to claude as --add-dir.
+
+    A headless run cannot show the approval prompt an interactive session would, so reads and
+    commands outside its working directories are denied ("was blocked. For security, ..."). The
+    directories come from the session's own history: the cwd of its entries and the targets of
+    `cd` in its Bash commands (absolute or ~ paths that exist). At most MAX_ADD_DIRS.
+    """
+    home = os.path.expanduser("~")
+    skip = {os.path.realpath(cwd) if cwd else "", "/", home}
+    out = []
+
+    def add(p):
+        p = os.path.realpath(os.path.expanduser((p or "").strip().strip("\"'")))
+        if p and p not in skip and p not in out and os.path.isdir(p):
+            out.append(p)
+    for (p,) in conn.execute("""SELECT DISTINCT d.path FROM entry e JOIN directory d ON d.directory_id = e.directory_id
+                                WHERE e.session_id = ? ORDER BY e.seq""", (sid,)):
+        add(p)
+    for (cmd,) in conn.execute("""SELECT json_extract(b.input_json, '$.command') FROM content_block b
+                                  JOIN entry e ON e.entry_id = b.entry_id
+                                  WHERE e.session_id = ? AND b.block_type = 'tool_call' AND b.tool_name = 'Bash'
+                                    AND b.input_json IS NOT NULL ORDER BY e.seq, b.position""", (sid,)):
+        for m in CD_RE.finditer(cmd or ""):
+            t = m.group(1).strip("\"'")
+            if t.startswith(("/", "~")):
+                add(t)
+    return out[:MAX_ADD_DIRS]
+
+
+def _launch(conn, mgr, *, sid, prompt_id, target, mode, model, preset, cwd, prompt, image_blocks, transcript_path,
+            add_dirs=()):
     """Insert the run for an inline or terminal launch (inside the transaction); returns a post-commit callable."""
     if target == "none":
         return lambda: {"launched": None}
@@ -116,7 +152,7 @@ def _launch(conn, mgr, *, sid, prompt_id, target, mode, model, preset, cwd, prom
         # "Default (your settings)": claude --resume without --model keeps the session's last model,
         # so the settings model is passed explicitly; model_requested stays NULL (= default).
         argv, sfmt, payload = runner.build_argv(mode, sid, prompt, model or settings_model(conn, cwd),
-                                                runs.preset_argv(conn, preset), image_blocks)
+                                                runs.preset_argv(conn, preset), image_blocks, add_dirs=add_dirs)
         shas = _store_images(conn, prompt_id, image_blocks) if image_blocks else []
         try:
             run_id = runs.insert_run(conn, session_id=sid, prompt_id=prompt_id, target="inline", mode=mode, model=model,
@@ -137,7 +173,7 @@ def _launch(conn, mgr, *, sid, prompt_id, target, mode, model, preset, cwd, prom
         with open(prompt_file, "w") as f:
             f.write(prompt)
         conn.execute("UPDATE app_prompt SET prompt_file_path = ? WHERE prompt_id = ?", (prompt_file, prompt_id))
-    iargv = runner.interactive_argv(mode, sid, model) + runs.preset_argv(conn, preset)
+    iargv = runner.interactive_argv(mode, sid, model, add_dirs) + runs.preset_argv(conn, preset)
     command = runner.interactive_command(cwd, [_config_prefix() + iargv[0]] + [runner.sh_quote(a) if " " in a else a for a in iargv[1:]],
                                          prompt_file)
     try:
@@ -215,7 +251,8 @@ def fork(conn, mgr, body):
                                      (new_id, anchor_id, question, prompt)).fetchone()[0]
             _pref(conn, new_id, model, preset, target)
             post = _launch(conn, mgr, sid=new_id, prompt_id=prompt_id, target=target, mode="resume", model=model,
-                           preset=preset, cwd=cwd, prompt=prompt, image_blocks=image_blocks, transcript_path=copy["path"])
+                           preset=preset, cwd=cwd, prompt=prompt, image_blocks=image_blocks, transcript_path=copy["path"],
+                           add_dirs=session_dirs(conn, sid, cwd))
         except BaseException:
             try:
                 os.remove(copy["path"])
@@ -292,7 +329,8 @@ def ask(conn, mgr, body, kind):
                                  (sid, kind, question, question)).fetchone()[0]
         _pref(conn, sid, model, preset, "inline")
         post = _launch(conn, mgr, sid=sid, prompt_id=prompt_id, target="inline", mode="resume", model=model, preset=preset,
-                       cwd=cwd, prompt=question, image_blocks=image_blocks, transcript_path=tpath)
+                       cwd=cwd, prompt=question, image_blocks=image_blocks, transcript_path=tpath,
+                       add_dirs=session_dirs(conn, sid, cwd))
     res = post()
     return {"ok": True, "id": sid, "run_id": res.get("run_id")}
 
@@ -305,7 +343,8 @@ def open_in_terminal(conn, mgr, body):
     cwd = session_cwd(conn, sid)
     with db.write(conn):  # like before: `cd <cwd> && claude --resume <id>`, the terminal's own settings apply
         post = _launch(conn, mgr, sid=sid, prompt_id=None, target=target, mode="resume", model=None, preset="settings",
-                       cwd=cwd, prompt=None, image_blocks=[], transcript_path=cc_ingest.session_file_path(conn, sid))
+                       cwd=cwd, prompt=None, image_blocks=[], transcript_path=cc_ingest.session_file_path(conn, sid),
+                       add_dirs=session_dirs(conn, sid, cwd))
     res = post()
     return {"launched": res.get("launched"), "command": res.get("command"), "run_id": res.get("run_id")}
 

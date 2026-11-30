@@ -1,7 +1,9 @@
 """Claude Code adapter, runner side (design §11.5): argv, stream-json in/out, terminal launches.
 
 Headless runs:
-  claude -p --{session-id|resume} <id> --output-format stream-json --verbose [--model M] <preset argv> -- "<prompt>"
+  claude -p --{session-id|resume} <id> --output-format stream-json --verbose [--model M] <preset argv> [--add-dir D...] -- "<prompt>"
+--add-dir: directories the session already worked in (actions.session_dirs), so a headless resume may
+read and run there; it cannot show the approval prompt an interactive session would.
 With images the prompt goes on stdin as a stream-json user message (--input-format stream-json).
 Verified event fields (claude 2.1.326): system/init {session_id, model, claude_code_version};
 result {subtype, is_error, total_cost_usd, duration_ms, duration_api_ms, num_turns, result}.
@@ -51,13 +53,15 @@ def clean_images(images):
     return out
 
 
-def build_argv(mode, session_id, prompt, model, preset_argv, image_blocks, executable=None):
+def build_argv(mode, session_id, prompt, model, preset_argv, image_blocks, executable=None, add_dirs=()):
     """Returns (argv, stdin_format, stdin_payload)."""
     argv = [executable or find_claude(), "-p", "--session-id" if mode == "new" else "--resume", session_id,
             "--output-format", "stream-json", "--verbose"]
     if model:
         argv += ["--model", check_model(model)]
     argv += list(preset_argv)
+    if add_dirs:
+        argv += ["--add-dir", *add_dirs]  # variadic: one flag, every directory; '--' or the next flag ends it
     if image_blocks:
         argv += ["--input-format", "stream-json"]
         payload = json.dumps({"type": "user", "message": {"role": "user",
@@ -67,10 +71,12 @@ def build_argv(mode, session_id, prompt, model, preset_argv, image_blocks, execu
     return argv, None, None
 
 
-def interactive_argv(mode, session_id, model):
+def interactive_argv(mode, session_id, model, add_dirs=()):
     argv = ["claude", "--session-id" if mode == "new" else "--resume", session_id]
     if model:
         argv += ["--model", check_model(model)]
+    if add_dirs:
+        argv += ["--add-dir", *add_dirs]
     return argv
 
 

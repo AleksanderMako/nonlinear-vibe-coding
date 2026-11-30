@@ -206,7 +206,13 @@
   .composer.show { display: flex; }
   .composer textarea { max-width: 900px; margin: 0 auto; min-height: 60px; }
   .composer .row { max-width: 900px; width: 100%; margin: 0 auto; }
-  .status { color: var(--muted); font-size: 12px; }
+  .status { color: var(--muted); font-size: 12px; white-space: pre-wrap; }
+  .status.work { color: var(--cyan); font-size: 13px; text-shadow: var(--glow-c); }
+  .status.work::after { content: "…"; animation: dots 1.2s steps(3, end) infinite; }
+  .status.warn, .result.warn, .tcard .tc-status.warn { color: #ffb347; }
+  .result.warn { border-color: rgba(255,179,71,.45); }
+  .msg.pending { opacity: .7; border-style: dashed; }
+  #transcript .typing { max-width: 900px; margin: 0 auto 14px; padding: 10px 16px; font-size: 14px; border: 1px dashed rgba(0,240,255,.35); clip-path: var(--cut); }
   .status.err { color: #ff3b5c; white-space: pre-wrap; }
 
   /* tree view (docs/features/tree-view.md): replaces the main screen (and the thread panel) until closed */
@@ -320,7 +326,7 @@
       <div class="row">
         <button class="btn primary" id="continueBtn">Send</button>
         <select id="continuePerm" class="permPick" title="Permissions for this reply">
-          <option value="">your settings</option>
+          <option value="">your settings (can't ask; denies the rest)</option>
           <option value="auto">auto (classifier approves)</option>
           <option value="edits">accept file edits</option>
           <option value="tools">shell + edits + web</option>
@@ -376,7 +382,7 @@
       <div class="row">
         <label style="margin:0">Perms</label>
         <select id="perm" class="permPick" style="flex:1">
-          <option value="">Permissions: your settings</option>
+          <option value="">Permissions: your settings (can't ask; denies the rest)</option>
           <option value="auto">Permissions: auto (classifier approves)</option>
           <option value="edits">Permissions: accept file edits</option>
           <option value="tools">Permissions: shell + edits + web</option>
@@ -424,7 +430,7 @@
       <div class="row">
         <label style="margin:0">Perms</label>
         <select id="rootPerm" class="permPick" style="flex:1">
-          <option value="">Permissions: your settings</option>
+          <option value="">Permissions: your settings (can't ask; denies the rest)</option>
           <option value="auto">Permissions: auto (classifier approves)</option>
           <option value="edits">Permissions: accept file edits</option>
           <option value="tools">Permissions: shell + edits + web</option>
@@ -464,7 +470,7 @@
       <div class="row">
         <button class="btn primary" id="sendFollowup">Send</button>
         <select id="threadPerm" class="permPick" title="Permissions for this reply">
-          <option value="">your settings</option>
+          <option value="">your settings (can't ask; denies the rest)</option>
           <option value="auto">auto (classifier approves)</option>
           <option value="edits">accept file edits</option>
           <option value="tools">shell + edits + web</option>
@@ -597,6 +603,7 @@ $('#search').oninput = renderList;
 
 // ------------------------------------------------------------ transcript
 async function openSession(s) {
+  if (state.current && state.current.id !== s.id) state.mainPending = null;
   state.current = s; closeFork(); renderList();
   recordView(s.id, 'main');
   $('#title').textContent = s.title; $('#meta').textContent = 'loading…'; $('#treeBtn').classList.add('show');
@@ -640,7 +647,34 @@ function renderTranscript(data) {
     }
     t.appendChild(d);
   });
+  appendPendingMain(data);
+  mainTyping(!!data.running);
   if (state.thread) { const f = state.forks.find(x => x.id === state.thread); if (f) markCut(f.line); }
+}
+// The prompt just sent from the main composer shows at once (dashed), until the transcript has it
+// (Claude Code writes it when the run starts; `claude -p` takes a few seconds to get there).
+function appendPendingMain(data) {
+  const p = state.mainPending; if (!p) return;
+  const lastUser = [...(data.messages || [])].reverse().find(m => m.role === 'user');
+  if (lastUser && lastUser.blocks.some(b => b.type === 'text' && b.text.trim() === p.text)) { state.mainPending = null; return; }
+  const t = $('#transcript'); t.querySelectorAll('.msg.pending').forEach(e => e.remove());
+  const d = renderMessage({ role: 'user', line: -1, uuid: '', ts: new Date(p.sentAt).toISOString(),
+                            blocks: [{ type: 'text', text: p.text + (p.images ? `\n\n_(${p.images} image${p.images === 1 ? '' : 's'})_` : '') }] });
+  d.classList.add('pending'); d.querySelector('.role span').textContent = 'You · sent';
+  t.insertBefore(d, t.querySelector('.typing'));
+}
+// "Claude is working" at the end of the transcript while a run is active (same look as the thread panel).
+function mainTyping(on) {
+  const t = $('#transcript'); let el = t.querySelector('.typing');
+  if (!on) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.className = 'typing'; el.textContent = 'Claude is working'; }
+  t.appendChild(el);
+}
+function deniedText(d) {
+  const n = d.deniedCount;
+  return `⚠ ${n} tool call${n === 1 ? '' : 's'} denied for permissions in the last run. A headless run cannot ask you to approve: `
+       + `for the next message pick a wider permission preset (auto, or shell + edits), or allow the tool in the project's settings.`
+       + (d.deniedSample ? `\n↳ ${d.deniedSample}` : '');
 }
 
 function updateJump() {
@@ -911,9 +945,14 @@ $('#rootGo').onclick = async () => {
 function setComposer(data) {
   const c = $('#composer'); c.classList.add('show');
   const st = $('#continueStatus');
-  st.className = 'status' + (data.error ? ' err' : '');
-  st.textContent = data.error ? data.error : data.running ? 'Claude is working…' : '';
+  const warn = !data.running && !data.error && data.deniedCount ? deniedText(data) : '';
+  st.className = 'status' + (data.error ? ' err' : data.running ? ' work' : warn ? ' warn' : '');
+  st.textContent = data.error ? data.error : data.running ? 'Claude is working' : warn;
   $('#continueBtn').disabled = !!data.running;
+  mainTyping(!!data.running);
+  if (!data.running && state.mainPending && Date.now() - state.mainPending.sentAt > 5000) {  // the run ended without the line
+    state.mainPending = null; $('#transcript').querySelectorAll('.msg.pending').forEach(e => e.remove());
+  }
   if (data.running && !state.mainPoll) state.mainPoll = setInterval(refreshCurrent, 2000);
   if (!data.running && state.mainPoll) { clearInterval(state.mainPoll); state.mainPoll = null; }
 }
@@ -934,11 +973,16 @@ async function refreshCurrent() {
 async function sendContinue() {
   const q = $('#continueText').value.trim(); if (!q || !state.current) return;
   $('#continueBtn').disabled = true;
+  const images = takeImages('continueText');
   const r = await fetch('/api/continue', { method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ path: state.current.path || undefined, id: state.current.id, question: q, model: $('#continueModel').value, perm: $('#continuePerm').value, images: takeImages('continueText') }) });
+    body: JSON.stringify({ path: state.current.path || undefined, id: state.current.id, question: q, model: $('#continueModel').value, perm: $('#continuePerm').value, images }) });
   const out = await r.json();
   if (out.error) { setComposer({ running: false, error: out.error }); return; }
-  $('#continueText').value = ''; setComposer({ running: true }); setTimeout(refreshCurrent, 800); loadSessions();
+  $('#continueText').value = '';
+  state.mainPending = { text: q, images: images.length, sentAt: Date.now() };
+  setComposer({ running: true }); appendPendingMain(state.data || {});
+  const t = $('#transcript'); t.scrollTop = t.scrollHeight;
+  setTimeout(refreshCurrent, 500); loadSessions();
 }
 $('#continueBtn').onclick = sendContinue;
 $('#continueText').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendContinue(); });
@@ -989,7 +1033,7 @@ async function pollThread() {
   const r = await fetch('/api/thread?id=' + encodeURIComponent(id));
   const t = await r.json();
   if (state.thread !== id) return;
-  if (t.error && !t.messages) { $('#threadErr').textContent = t.error; $('#threadErr').style.display = ''; return; }
+  if (t.error && !t.messages) { $('#threadErr').className = 'result err'; $('#threadErr').textContent = t.error; $('#threadErr').style.display = ''; return; }
   state.threadPath = t.fork.path; state.threadForks = t.forks || [];
   state.threadIndex = state.threadIndex || {}; state.threadIndex[t.fork.id] = t.fork; (t.forks || []).forEach(c => state.threadIndex[c.id] = c);
   if (!state.threadQuoteSet || state.threadQuoteSet !== id) { $('#threadQuote').textContent = t.fork.selection || t.fork.question || ''; state.threadQuoteSet = id; renderCrumbs(t.fork); }
@@ -1014,7 +1058,9 @@ async function pollThread() {
   $('#typing').style.display = t.running ? '' : 'none';
   if (state.threadWasRunning && !t.running) loadSessions();  // the run's end time counts as an interaction
   state.threadWasRunning = t.running;
-  $('#threadErr').style.display = t.error ? '' : 'none'; if (t.error) $('#threadErr').textContent = t.error;
+  const warn = !t.running && !t.error && t.deniedCount ? deniedText(t) : '';
+  $('#threadErr').className = 'result ' + (t.error ? 'err' : 'warn');
+  $('#threadErr').style.display = t.error || warn ? '' : 'none'; $('#threadErr').textContent = t.error || warn;
   $('#sendFollowup').disabled = t.running;
   const chip = document.querySelector(`.chip[data-fork="${id}"]`); if (chip) chip.classList.toggle('running', t.running);
 }
@@ -1023,7 +1069,7 @@ async function sendFollowup() {
   $('#sendFollowup').disabled = true;
   const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value, perm: $('#threadPerm').value, images: takeImages('followup') }) });
   const out = await r.json();
-  if (out.error) { $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
+  if (out.error) { $('#threadErr').className = 'result err'; $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
   $('#followup').value = ''; $('#typing').style.display = ''; pollThread(); loadSessions();
 }
 $('#sendFollowup').onclick = sendFollowup;
@@ -1351,6 +1397,7 @@ async function loadCardMsgs(c) {
   if (!tree.cards[c.id] || t.error && !t.messages) return;
   c.path = t.fork && t.fork.path;
   if (!c.sending && !t.running && t.error) setCardStatus(c, '✗ last run failed: ' + t.error, 'err');
+  else if (!c.sending && !t.running && t.deniedCount) setCardStatus(c, deniedText(t), 'warn');
   if (!c.expanded) { treeLayout(); return; }
   const box = c.el.querySelector('.tmsgs'), all = t.messages || [];
   const keep = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
