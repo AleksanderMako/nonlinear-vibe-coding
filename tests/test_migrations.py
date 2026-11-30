@@ -1,0 +1,50 @@
+import os
+import sqlite3
+import subprocess
+
+from conftest import REPO
+
+
+def objects(c):
+    return dict(c.execute("""SELECT type, count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'
+                             AND name NOT LIKE '%fts_%' AND name NOT LIKE '%yoyo%' GROUP BY type""").fetchall())
+
+
+def test_migrate_applies_baseline_once(env):
+    from forks import config, migrate
+    assert migrate.migrate() == ["0001.baseline"]
+    assert migrate.migrate() == []
+    c = sqlite3.connect(config.db_path())
+    assert objects(c) == {"table": 54, "view": 19, "index": 38, "trigger": 6}
+    assert c.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+    assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert c.execute("SELECT count(*) FROM permission_preset").fetchone()[0] == 5
+
+
+def test_connect_sets_pragmas(conn):
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA trusted_schema").fetchone()[0] == 1
+    assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1  # NORMAL
+    assert conn.execute("PRAGMA busy_timeout").fetchone()[0] >= 5000
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_schema_applies_with_macos_cli(tmp_path):
+    db = tmp_path / "cli.db"
+    schema = os.path.join(REPO, "docs", "data-model", "03-schema.sql")
+    with open(schema) as f:
+        r = subprocess.run(["sqlite3", str(db)], stdin=f, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    c = sqlite3.connect(db)
+    assert objects(c) == {"table": 54, "view": 19, "index": 38, "trigger": 6}
+
+
+def test_migration_file_matches_design_schema():
+    """0001 is 03-schema.sql minus PRAGMA lines and BEGIN/COMMIT."""
+    with open(os.path.join(REPO, "docs", "data-model", "03-schema.sql")) as f:
+        design = [l for l in f.read().splitlines() if not l.strip().startswith("PRAGMA ") and l.strip() not in ("BEGIN;", "COMMIT;")]
+    with open(os.path.join(REPO, "forks", "migrations", "0001.baseline.sql")) as f:
+        mig = f.read().splitlines()
+    body = mig[4:]  # the 4-line migration header
+    assert "\n".join(body).strip() == "\n".join(design).strip()

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""A fake `claude` CLI for the run tests: appends one user and one assistant line to the
+session transcript under $CLAUDE_CONFIG_DIR and prints stream-json init/result events.
+FAKE_CLAUDE_SLEEP=<s> delays the reply; FAKE_CLAUDE_EXIT=<n> sets the exit code."""
+import glob, json, os, re, sys, time, uuid
+
+args = sys.argv[1:]
+mode = "--session-id" if "--session-id" in args else "--resume"
+sid = args[args.index(mode) + 1]
+model = args[args.index("--model") + 1] if "--model" in args else "claude-fake-1"
+if "--" in args:
+    prompt = args[args.index("--") + 1]
+else:
+    o = json.loads(sys.stdin.readline())
+    prompt = " ".join(b.get("text", "[image]") for b in o["message"]["content"] if b["type"] in ("text", "image"))
+cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+hits = glob.glob(os.path.join(cfg, "projects", "*", sid + ".jsonl"))
+path = hits[0] if hits else os.path.join(cfg, "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(os.getcwd())), sid + ".jsonl")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+print(json.dumps({"type": "system", "subtype": "init", "session_id": sid, "model": model, "claude_code_version": "9.9.9-fake"}), flush=True)
+time.sleep(float(os.environ.get("FAKE_CLAUDE_SLEEP", "0")))
+parent = None
+if os.path.exists(path):
+    for line in open(path, encoding="utf-8"):
+        try:
+            parent = json.loads(line).get("uuid") or parent
+        except ValueError:
+            pass
+now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+u1, u2 = str(uuid.uuid4()), str(uuid.uuid4())
+with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps({"type": "user", "uuid": u1, "parentUuid": parent, "timestamp": now, "sessionId": sid, "cwd": os.getcwd(),
+                        "entrypoint": "sdk-cli", "message": {"role": "user", "content": prompt}}) + "\n")
+    f.write(json.dumps({"type": "assistant", "uuid": u2, "parentUuid": u1, "timestamp": now, "sessionId": sid, "cwd": os.getcwd(),
+                        "message": {"id": "msg_" + u2[:8], "model": model, "role": "assistant", "stop_reason": "end_turn",
+                                    "content": [{"type": "text", "text": "FAKE REPLY to: " + prompt[-60:]}],
+                                    "usage": {"input_tokens": 3, "output_tokens": 4}}}) + "\n")
+code = int(os.environ.get("FAKE_CLAUDE_EXIT", "0"))
+print(json.dumps({"type": "result", "subtype": "success" if code == 0 else "error_during_execution", "is_error": code != 0,
+                  "total_cost_usd": 0.0012, "duration_ms": 10, "duration_api_ms": 5, "num_turns": 1, "result": "FAKE"}), flush=True)
+if code:
+    print("fake failure", file=sys.stderr)
+sys.exit(code)
