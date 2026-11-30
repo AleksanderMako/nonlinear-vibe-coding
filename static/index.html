@@ -132,6 +132,12 @@
   .fork header { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; }
   .fork header b { flex: 1; letter-spacing: .2em; text-transform: uppercase; color: var(--magenta); text-shadow: var(--glow-m); font-size: 13px; }
   .fork header button { background: none; border: none; color: var(--muted); font-size: 18px; cursor: pointer; }
+  .fork header #threadBack { font-size: 12px; font-family: "Share Tech Mono", monospace; color: var(--cyan); margin-right: 10px; display: none; letter-spacing: .1em; }
+  .fork header #threadBack.show { display: inline; }
+  .fork header #threadBack:hover { text-shadow: var(--glow-c); }
+  .crumbs { font: 11px "Share Tech Mono", monospace; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs b { color: var(--text); font-weight: 400; }
+  .item .title.d1 { padding-left: 12px; } .item .title.d2 { padding-left: 24px; } .item .title.d3 { padding-left: 36px; }
   .fork header button:hover { color: var(--magenta); }
   .fork .body { padding: 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
   .fork label { font-size: 10px; text-transform: uppercase; letter-spacing: .2em; color: var(--cyan); display: block; margin-bottom: 4px; }
@@ -243,7 +249,7 @@
   </section>
 
   <aside class="fork" id="forkPanel">
-    <header><b id="panelTitle">Fork from here</b><button id="closeFork" title="Close">×</button></header>
+    <header><button id="threadBack" title="Back to the parent thread">◂ BACK</button><b id="panelTitle">Fork from here</b><button id="closeFork" title="Close">×</button></header>
 
     <!-- mode: new fork -->
     <div class="body" id="newMode">
@@ -348,6 +354,7 @@
 
     <!-- mode: existing thread -->
     <div class="body" id="threadMode" style="display:none">
+      <div class="crumbs" id="crumbs"></div>
       <div>
         <label>Thread on</label>
         <div class="quote" id="threadQuote"></div>
@@ -411,7 +418,7 @@ function renderList() {
   state.sessions.filter(s => !q || (s.title + ' ' + s.project + ' ' + s.firstPrompt).toLowerCase().includes(q)).forEach(s => {
     const d = document.createElement('div');
     d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '');
-    d.innerHTML = `<div class="title">${s.fork && !s.fork.root ? '<span class="badge">fork</span> ' : ''}${esc(s.title)}</div>
+    d.innerHTML = `<div class="title d${Math.min(s.depth || 0, 3)}">${s.fork && !s.fork.root ? '<span class="badge">fork</span> ' : ''}${esc(s.title)}</div>
       <div class="sub"><span>${fmtTime(s.mtime)}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${s.messageCount ? `<span>${s.messageCount} msgs</span>` : ''}</div>`;
     d.onclick = () => openSession(s);
     el.appendChild(d);
@@ -575,7 +582,9 @@ document.addEventListener('click', e => { if (e.target.matches('img.att')) { $('
 // Hovering a chip or a marked passage lights up its counterpart.
 $('#transcript').addEventListener('mouseover', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, true); });
 $('#transcript').addEventListener('mouseout', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, false); });
-function setHot(id, on) { document.querySelectorAll(`#transcript [data-fork="${id}"]`).forEach(el => el.classList.toggle('hot', on)); }
+function setHot(id, on) { document.querySelectorAll(`#transcript [data-fork="${id}"], #threadMsgs [data-fork="${id}"]`).forEach(el => el.classList.toggle('hot', on)); }
+$('#threadMsgs').addEventListener('mouseover', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, true); });
+$('#threadMsgs').addEventListener('mouseout', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, false); });
 
 function renderMessage(m, opts = {}) {
   const d = document.createElement('div');
@@ -623,8 +632,10 @@ document.addEventListener('mouseup', e => {
     const text = sel ? sel.toString().trim() : '';
     if (!text || !sel.rangeCount) { fab.style.display = 'none'; return; }
     const node = sel.getRangeAt(0).commonAncestorContainer;
-    const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('#transcript .msg');
+    const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('#transcript .msg, #threadMsgs .msg');
     if (!msgEl || msgEl.classList.contains('tool')) { fab.style.display = 'none'; return; }
+    const inThread = !!msgEl.closest('#threadMsgs');
+    if (inThread && !state.threadPath) { fab.style.display = 'none'; return; }
     const range = sel.getRangeAt(0), rect = range.getBoundingClientRect();
     let offset = null;
     try {
@@ -632,7 +643,8 @@ document.addEventListener('mouseup', e => {
       if (hitNode) offset = hitNode.start + range.startOffset;
       else { const r = document.createRange(); r.selectNodeContents(msgEl); r.setEnd(range.startContainer, range.startOffset); offset = r.toString().length; }
     } catch (e) {}
-    state.pending = { line: +msgEl.dataset.line, role: msgEl.dataset.role, text, offset };
+    state.pending = { line: +msgEl.dataset.line, role: msgEl.dataset.role, text, offset,
+                      path: inThread ? state.threadPath : null, parent: inThread ? state.thread : null };
     fab.style.left = Math.min(rect.left + rect.width / 2 - 60, window.innerWidth - 160) + 'px';
     fab.style.top = (rect.top - 38 < 60 ? rect.bottom + 8 : rect.top - 38) + 'px';
     fab.style.display = 'block';
@@ -732,27 +744,40 @@ $('#continueModel').onchange = () => { try { localStorage.setItem('forkui.model'
 function startFork(p) {
   stopPolling();
   state.cut = p.line; state.selection = p.text; state.role = p.role; state.offset = p.offset;
-  markCut(p.line);
+  state.forkPath = p.path || null; state.forkParent = p.parent || null;
+  if (p.path) { document.querySelectorAll('#threadMsgs .msg').forEach(m => { const l = +m.dataset.line; m.classList.toggle('cut', l === p.line); m.classList.toggle('after', l > p.line); }); }
+  else markCut(p.line);
   $('#quote').textContent = p.text; $('#result').style.display = 'none'; $('#question').value = '';
   showMode('new'); $('#question').focus();
 }
 function closeFork() {
   stopPolling();
-  $('#app').classList.remove('forking'); state.cut = null; state.thread = null;
+  $('#app').classList.remove('forking'); state.cut = null; state.thread = null; state.threadStack = []; state.threadPath = null; state.threadQuoteSet = null; state.forkPath = null; state.forkParent = null;
   document.querySelectorAll('.msg').forEach(m => m.classList.remove('cut', 'after'));
   document.querySelectorAll('.chip, mark.anchor').forEach(c => c.classList.remove('active'));
 }
 
 // ------------------------------------------------------------ threads (answers come back here)
-function openThread(id) {
+function openThread(id, push) {
   stopPolling();
-  state.thread = id; state.threadRendered = '';
-  $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = '';
+  if (!push || !(state.threadStack || []).length) state.threadStack = [];
+  if (push && state.thread && state.thread !== id && !state.threadStack.includes(state.thread)) state.threadStack.push(state.thread);
+  state.thread = id; state.threadRendered = ''; state.threadPath = null; state.threadForks = [];
+  $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = ''; $('#crumbs').innerHTML = '';
   const f = state.forks.find(x => x.id === id);
   if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); $('#threadPerm').value = f.perm || $('#perm').value; }
-  document.querySelectorAll('.chip, mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
+  document.querySelectorAll('#transcript .chip, #transcript mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
+  $('#threadBack').classList.toggle('show', state.threadStack.length > 0);
   showMode('thread');
   pollThread(); state.poll = setInterval(pollThread, 1500);
+}
+$('#threadBack').onclick = () => { const prev = (state.threadStack || []).pop(); if (prev) { const stack = state.threadStack; openThread(prev, false); state.threadStack = stack; $('#threadBack').classList.toggle('show', stack.length > 0); } };
+function renderCrumbs(fork) {
+  const names = [];
+  let cur = fork, guard = 0;
+  while (cur && guard++ < 10) { names.unshift(cur.question || cur.selection || cur.id.slice(0, 8)); const src = cur.source; cur = src ? (state.threadIndex || {})[src] : null; }
+  const rootTitle = state.current ? state.current.title : '';
+  $('#crumbs').innerHTML = [rootTitle, ...names].filter(Boolean).map((n, i, a) => i === a.length - 1 ? `<b>${esc(n.slice(0, 40))}</b>` : esc(n.slice(0, 28))).join(' › ');
 }
 function stopPolling() { if (state.poll) clearInterval(state.poll); state.poll = null; }
 async function pollThread() {
@@ -761,13 +786,25 @@ async function pollThread() {
   const t = await r.json();
   if (state.thread !== id) return;
   if (t.error && !t.messages) { $('#threadErr').textContent = t.error; $('#threadErr').style.display = ''; return; }
-  const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length;
+  state.threadPath = t.fork.path; state.threadForks = t.forks || [];
+  state.threadIndex = state.threadIndex || {}; state.threadIndex[t.fork.id] = t.fork; (t.forks || []).forEach(c => state.threadIndex[c.id] = c);
+  if (!state.threadQuoteSet || state.threadQuoteSet !== id) { $('#threadQuote').textContent = t.fork.selection || t.fork.question || ''; state.threadQuoteSet = id; renderCrumbs(t.fork); }
+  const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length + '|' + (t.forks || []).map(f => f.id).join(',');
   const box = $('#threadMsgs');
   if (key !== state.threadRendered) {
     state.threadRendered = key;
     const atBottom = box.parentElement.scrollHeight - box.parentElement.scrollTop - box.parentElement.clientHeight < 80;
     box.innerHTML = '';
-    t.messages.forEach((m, i) => box.appendChild(renderMessage(m, { stripPreamble: i === 0 })));
+    t.messages.forEach((m, i) => {
+      const d = renderMessage(m, { stripPreamble: i === 0 });
+      const kids = (t.forks || []).filter(f => f.line === m.line);
+      if (kids.length) {
+        const wrap = document.createElement('div'); wrap.className = 'threads';
+        kids.forEach((f, k) => { anchorSelection(d, f, k + 1); const c = makeChip(f, k + 1); c.onclick = e => { e.stopPropagation(); openThread(f.id, true); }; wrap.appendChild(c); });
+        d.appendChild(wrap);
+      }
+      box.appendChild(d);
+    });
     if (atBottom) box.parentElement.scrollTop = box.parentElement.scrollHeight;
   }
   $('#typing').style.display = t.running ? '' : 'none';
@@ -813,19 +850,24 @@ $('#go').onclick = async () => {
   const res = $('#result'); res.style.display = 'block'; res.innerHTML = 'Writing forked transcript…';
   try {
     const r = await fetch('/api/fork', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ path: state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
+      body: JSON.stringify({ path: state.forkPath || state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     loadSessions();
-    state.forks.push({ id: out.id, line: state.cut, selection: state.selection, offset: state.offset, question: q, model: $('#model').value, created: Date.now() / 1000 });
-    const msgEl = document.querySelector(`#transcript .msg[data-line="${state.cut}"]`);
-    if (msgEl) {
-      let wrap = msgEl.querySelector('.threads');
-      if (!wrap) { wrap = document.createElement('div'); wrap.className = 'threads'; msgEl.appendChild(wrap); }
-      const f = state.forks[state.forks.length - 1], n = wrap.children.length + 1;
-      anchorSelection(msgEl, f, n); wrap.appendChild(makeChip(f, n));
+    const f = { id: out.id, line: state.cut, selection: state.selection, offset: state.offset, question: q, model: $('#model').value, created: Date.now() / 1000, source: state.forkParent };
+    if (!state.forkPath) {
+      state.forks.push(f);
+      const msgEl = document.querySelector(`#transcript .msg[data-line="${state.cut}"]`);
+      if (msgEl) {
+        let wrap = msgEl.querySelector('.threads');
+        if (!wrap) { wrap = document.createElement('div'); wrap.className = 'threads'; msgEl.appendChild(wrap); }
+        const n = wrap.children.length + 1; anchorSelection(msgEl, f, n); wrap.appendChild(makeChip(f, n));
+      }
     }
-    if (out.launched === 'inline' || out.launched === 'warp' || out.launched === 'terminal') { openThread(out.id); }
+    if (out.launched === 'inline' || out.launched === 'warp' || out.launched === 'terminal') {
+      if (state.forkParent) state.threadStack = [...(state.threadStack || []), state.forkParent];  // nested: parent stays on the stack
+      openThread(out.id, true);
+    }
     else { res.innerHTML = `<span class="ok">✓ Forked as ${out.id.slice(0, 8)}…</span> Not launched. Run this yourself:<code>${esc(out.command)}</code>`; }
   } catch (e) {
     res.innerHTML = `<span class="err">✗ ${esc(e.message)}</span>`;

@@ -166,8 +166,12 @@ def list_sessions():
             title = clean_title(e.get("summary"))
             first = clean_title(e.get("firstPrompt"))
             fork = forks.get(sid)
+            depth = 0
             if fork and not fork.get("root"):
-                title = "↳ " + (fork.get("question") or fork.get("selection", "")[:80])
+                cur, seen = fork, set()
+                while cur and cur.get("source") and cur["source"] not in seen and not cur.get("root"):
+                    seen.add(cur["source"]); depth += 1; cur = forks.get(cur["source"])
+                title = "↳ " * depth + (fork.get("question") or fork.get("selection", "")[:80])
             cwd = (fork or {}).get("cwd") or session_cwd_quick(path)
             if not title and not first:
                 first = clean_title(first_user_text(path))
@@ -184,6 +188,7 @@ def list_sessions():
                 "size": st.st_size,
                 "messageCount": e.get("messageCount"),
                 "fork": forks.get(sid),
+                "depth": depth,
             })
     sessions.sort(key=lambda s: s["mtime"], reverse=True)
     return sessions
@@ -390,7 +395,9 @@ def thread_state(fork_id):
     error = None
     if entry and not running and entry["proc"].returncode not in (0, None):
         error = (entry["stderr"] or entry["stdout"] or "claude exited with an error")[-2000:]
-    return {"fork": dict(f, id=fork_id), "messages": msgs, "running": running, "error": error}
+    children = sorted([dict(c, id=cid) for cid, c in forks.items() if c.get("source") == fork_id],
+                      key=lambda c: c.get("created", 0))
+    return {"fork": dict(f, id=fork_id), "messages": msgs, "running": running, "error": error, "forks": children}
 
 
 def project_dir_for(cwd):

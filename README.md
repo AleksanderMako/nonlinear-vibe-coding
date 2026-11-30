@@ -34,6 +34,15 @@ The choice is remembered per thread and as your default. A more permanent fix
 is an allow list in the project's `.claude/settings.json` (for example
 `Bash(*)`), which applies to every run in that directory.
 
+## Nested threads (forking a fork)
+
+A thread is an ordinary session, so it can be forked too. Highlight text inside
+the thread panel and press "Fork from here": the new thread is cut from the
+parent thread's transcript at that message, and shows up as a numbered chip
+and inline mark inside the parent thread. The panel shows a breadcrumb trail
+(session › thread › thread) and a BACK button to climb up. In the sidebar,
+nested forks are indented one level per depth.
+
 ## New sessions and continuing in the app
 
 **+ New** in the sidebar starts a session from scratch: pick the directory
