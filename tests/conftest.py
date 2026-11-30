@@ -47,6 +47,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", os.path.join(REPO, "tests", "bin") + os.pathsep + os.environ["PATH"])
     monkeypatch.delenv("FAKE_CLAUDE_SLEEP", raising=False)
     monkeypatch.delenv("FAKE_CLAUDE_EXIT", raising=False)
+    monkeypatch.delenv("FAKE_CLAUDE_COST", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
 
     class Env:
         pass
