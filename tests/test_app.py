@@ -304,7 +304,7 @@ def test_recovery_from_legacy_when_nothing_else(env, scanned):
     scanned.close()
     os.remove(config.db_path())
     res = service.prepare_database()
-    assert res["recovery"]["state"] == "fresh" and res["export_restore"] is None
+    assert res["recovery"]["state"] == "fresh" and res["export_restore"]["export"] is None
     c = db.connect()
     ingest.full_scan(c)
     out = legacy.import_legacy(c)

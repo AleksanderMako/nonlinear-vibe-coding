@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import glob
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -17,6 +18,7 @@ import time
 
 from . import config
 
+log = logging.getLogger("forks.recovery")
 BUSY_TIMEOUT_MS = 30000
 BACKUPS_KEPT = 7
 EXPORT_FORMAT = "claude-session-forks-app-export"
@@ -237,8 +239,10 @@ def restore_app_data(conn, path, machine_id):
     """Load an export into a freshly migrated (and scanned) database. Returns row counts."""
     with open(path) as f:
         doc = json.load(f)
-    if doc.get("format") != EXPORT_FORMAT:
+    if not isinstance(doc, dict) or doc.get("format") != EXPORT_FORMAT:
         raise ValueError(f"{path}: not an app export")
+    if not isinstance(doc.get("tables"), dict) or not isinstance(doc.get("sessions"), list):
+        raise ValueError(f"{path}: incomplete app export")
     counts = {}
     with write(conn):
         for s in doc["sessions"]:
@@ -306,9 +310,30 @@ def newest_healthy_backup():
     return None
 
 
+def exports_newest_first():
+    return sorted(glob.glob(os.path.join(config.export_dir(), "app-*.json")), reverse=True)
+
+
 def newest_export():
-    files = sorted(glob.glob(os.path.join(config.export_dir(), "app-*.json")), reverse=True)
+    files = exports_newest_first()
     return files[0] if files else None
+
+
+def restore_newest_usable_export(conn, machine_id):
+    """Try the exports newest first; an unreadable or invalid one is skipped with a warning.
+
+    Returns {"export", "rows", "skipped": [{"export", "error"}]}, or None (with the skipped
+    list in "skipped") when no export could be restored.
+    """
+    skipped = []
+    for path in exports_newest_first():
+        try:
+            rows = restore_app_data(conn, path, machine_id)
+            return {"export": path, "rows": rows, "skipped": skipped}
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as e:
+            log.warning("recovery: skipping unusable export %s: %s: %s", path, type(e).__name__, e)
+            skipped.append({"export": path, "error": f"{type(e).__name__}: {e}"[:500]})
+    return {"export": None, "rows": None, "skipped": skipped}
 
 
 def recover_if_needed():

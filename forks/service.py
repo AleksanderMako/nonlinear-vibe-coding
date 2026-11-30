@@ -6,6 +6,7 @@ from nothing, 4. instance registration + heartbeat, 5. legacy import (once), 6. 
 full scan, fork detection, backup when due.
 """
 import atexit
+import os
 import threading
 
 from . import config, db, legacy, migrate, runs
@@ -15,21 +16,38 @@ from .instance import Instance
 
 
 def prepare_database():
-    """Recovery + migrations + export restore. Safe to call from several processes at once."""
+    """Recovery + migrations + export restore. Safe to call from several processes at once.
+
+    When the database has to be rebuilt from nothing, the new file is built under a
+    temporary name (migrations + the newest *usable* export) and only then moved into
+    place, so a crash halfway leaves no half-empty database that a later start would
+    take for a healthy one. Without a usable export the legacy files are imported later
+    by Service.start / `forks ingest` (guarded by legacy_import_done).
+    """
     config.ensure_dirs()
     with db.startup_lock():
         rec = db.recover_if_needed()
-        applied = migrate.migrate()
         restored = None
-        if rec["state"] == "fresh":  # nothing usable on disk: the newest export, else the legacy files (later)
-            exp = db.newest_export()
-            if exp:
-                conn = db.connect()
-                try:
-                    restored = {"export": exp, "rows": db.restore_app_data(conn, exp, files.machine_id(conn))}
-                finally:
-                    conn.close()
-        if rec["state"] != "ok" or restored:
+        path = config.db_path()
+        if rec["state"] == "fresh":
+            tmp = path + ".rebuild"
+            for suffix in ("", "-wal", "-shm"):
+                if os.path.exists(tmp + suffix):
+                    os.remove(tmp + suffix)
+            applied = migrate.migrate(tmp)
+            conn = db.connect(tmp)
+            try:
+                restored = db.restore_newest_usable_export(conn, files.machine_id(conn))
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                conn.close()
+            for suffix in ("-wal", "-shm"):
+                if os.path.exists(tmp + suffix):
+                    os.remove(tmp + suffix)
+            os.replace(tmp, path)
+        else:
+            applied = migrate.migrate()
+        if rec["state"] != "ok":
             conn = db.connect()
             try:
                 db.set_setting(conn, "last_recovery", dict(rec, at=db.now_iso(), migrations=applied, export_restore=restored))
