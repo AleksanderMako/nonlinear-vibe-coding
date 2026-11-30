@@ -374,7 +374,7 @@ def set_fork_model(fork_id, model):
         save_forks(forks)
 
 
-def fork_session(src_path, cut_line, selection, question, role, launch, model=None):
+def fork_session(src_path, cut_line, selection, question, role, launch, model=None, offset=None):
     with open(src_path) as f:
         lines = f.read().splitlines()
     if cut_line < 0 or cut_line >= len(lines):
@@ -419,6 +419,7 @@ def fork_session(src_path, cut_line, selection, question, role, launch, model=No
         "line": cut_line,
         "role": role,
         "selection": selection[:2000],
+        "offset": offset if isinstance(offset, int) else None,
         "question": question[:1000],
         "model": model or None,
         "created": time.time(),
@@ -531,7 +532,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "bad path"}, 400)
                 res = fork_session(path, int(body["line"]), body.get("selection", ""),
                                    body.get("question", ""), body.get("role", "assistant"),
-                                   body.get("launch", "inline"), body.get("model") or None)
+                                   body.get("launch", "inline"), body.get("model") or None,
+                                   body.get("offset"))
                 return self.send_json(res)
             if u.path == "/api/new":
                 return self.send_json(new_session(body.get("cwd", ""), body.get("prompt", "").strip(),

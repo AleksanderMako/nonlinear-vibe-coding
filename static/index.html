@@ -88,6 +88,12 @@
   .chip { border: 1px solid var(--acid); background: rgba(198,255,0,.08); color: var(--acid); padding: 3px 10px; font-size: 12px; cursor: pointer; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: "Share Tech Mono", monospace; clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); }
   .chip:hover, .chip.active { background: rgba(198,255,0,.22); box-shadow: 0 0 10px rgba(198,255,0,.4); }
   .chip.running::before { content: "● "; color: var(--cyan); animation: blink 1s steps(2) infinite; }
+  .chip .n, mark.anchor.last::after { display: inline-block; font: 10px "Share Tech Mono", monospace; line-height: 14px; color: #000; background: var(--acid); padding: 0 5px; margin-right: 6px; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); }
+  .chip.hot { background: rgba(198,255,0,.22); box-shadow: 0 0 10px rgba(198,255,0,.4); }
+  mark.anchor { background: rgba(198,255,0,.13); color: inherit; border-bottom: 1px dashed rgba(198,255,0,.7); cursor: pointer; padding: 0 1px; transition: background .15s; }
+  mark.anchor:hover, mark.anchor.hot { background: rgba(198,255,0,.32); }
+  mark.anchor.active { background: rgba(255,43,214,.22); border-bottom-color: var(--magenta); }
+  mark.anchor.last::after { content: attr(data-n); margin: 0 0 0 4px; vertical-align: super; line-height: 12px; }
   @keyframes blink { 50% { opacity: .2; } }
 
   /* jump buttons */
@@ -364,12 +370,7 @@ function renderTranscript(data) {
     const threads = state.forks.filter(f => f.line === m.line);
     if (threads.length) {
       const wrap = document.createElement('div'); wrap.className = 'threads';
-      threads.forEach(f => {
-        const c = document.createElement('button'); c.className = 'chip'; c.dataset.fork = f.id;
-        c.title = f.selection; c.textContent = '💬 ' + (f.question || f.selection.slice(0, 60));
-        c.onclick = e => { e.stopPropagation(); openThread(f.id); };
-        wrap.appendChild(c);
-      });
+      threads.forEach((f, i) => { anchorSelection(d, f, i + 1); wrap.appendChild(makeChip(f, i + 1)); });
       d.appendChild(wrap);
     }
     t.appendChild(d);
@@ -391,6 +392,76 @@ document.addEventListener('keydown', e => {
   if (e.key === 'End') $('#jumpBottom').click();
   if (e.key === 'Home') $('#jumpTop').click();
 });
+
+function makeChip(f, n) {
+  const c = document.createElement('button'); c.className = 'chip'; c.dataset.fork = f.id; c.title = f.selection;
+  c.innerHTML = `<span class="n">${n}</span>${esc(f.question || f.selection.slice(0, 60))}`;
+  c.onclick = e => {
+    e.stopPropagation(); openThread(f.id);
+    const mark = document.querySelector(`#transcript mark.anchor[data-fork="${f.id}"]`);
+    if (mark) mark.scrollIntoView({ block: 'center' });
+  };
+  return c;
+}
+
+// Wrap the fork's highlighted passage in <mark> elements inside the rendered message.
+// Works across inline elements by wrapping each text node's intersecting slice separately.
+function messageText(msgEl) {
+  const walker = document.createTreeWalker(msgEl, NodeFilter.SHOW_TEXT, { acceptNode: t =>
+    t.parentElement.closest('.role, .threads, .tool, details') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  const nodes = []; let full = '', lastBlock = null;
+  for (let t; (t = walker.nextNode());) {
+    const block = t.parentElement.closest('p, pre, li, h1, h2, h3, h4, h5, h6, .text');
+    if (block !== lastBlock && full.length) full += '\n';   // block boundaries count as whitespace
+    lastBlock = block;
+    nodes.push({ node: t, start: full.length }); full += t.nodeValue;
+  }
+  return { nodes, full };
+}
+// Find sel in full: exact, then whitespace-collapsed, then with markdown markers stripped.
+// With several hits, prefer the one nearest `offset` (where the selection was originally made).
+function locate(full, sel, offset) {
+  const pick = (hay, needle, map) => {
+    if (!needle) return null;
+    const hits = []; for (let i = hay.indexOf(needle); i >= 0 && hits.length < 200; i = hay.indexOf(needle, i + 1)) hits.push(i);
+    if (!hits.length) return null;
+    const pos = i => map ? map[i] : i;
+    const best = offset == null ? hits[0] : hits.reduce((a, b) => Math.abs(pos(b) - offset) < Math.abs(pos(a) - offset) ? b : a);
+    return [pos(best), map ? map[best + needle.length - 1] + 1 : best + needle.length];
+  };
+  let r = pick(full, sel, null); if (r) return r;
+  const map = []; let norm = '', prevWs = true;
+  for (let i = 0; i < full.length; i++) {
+    if (/\s/.test(full[i])) { if (!prevWs) { norm += ' '; map.push(i); } prevWs = true; }
+    else { norm += full[i]; map.push(i); prevWs = false; }
+  }
+  const nsel = sel.replace(/\s+/g, ' ');
+  r = pick(norm, nsel, map); if (r) return r;
+  const smap = []; let snorm = '';
+  for (let i = 0; i < norm.length; i++) { if ('*`#'.includes(norm[i])) continue; snorm += norm[i]; smap.push(map[i]); }
+  return pick(snorm, nsel.replace(/[*`#]+/g, '').replace(/\s+/g, ' ').trim(), smap);
+}
+function anchorSelection(msgEl, fork, n) {
+  const sel = (fork.selection || '').trim(); if (!sel) return false;
+  const { nodes, full } = messageText(msgEl);
+  const hit = locate(full, sel, fork.offset); if (!hit) return false;
+  const [start, end] = hit;
+  let last = null;
+  for (const { node, start: ns } of nodes) {
+    const ne = ns + node.nodeValue.length; if (ne <= start || ns >= end) continue;
+    const range = document.createRange();
+    range.setStart(node, Math.max(start, ns) - ns); range.setEnd(node, Math.min(end, ne) - ns);
+    const mark = document.createElement('mark'); mark.className = 'anchor'; mark.dataset.fork = fork.id; mark.dataset.n = n;
+    mark.title = fork.question || ''; mark.onclick = e => { e.stopPropagation(); openThread(fork.id); };
+    range.surroundContents(mark); last = mark;
+  }
+  if (last) last.classList.add('last');
+  return !!last;
+}
+// Hovering a chip or a marked passage lights up its counterpart.
+$('#transcript').addEventListener('mouseover', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, true); });
+$('#transcript').addEventListener('mouseout', e => { const el = e.target.closest('[data-fork]'); if (el) setHot(el.dataset.fork, false); });
+function setHot(id, on) { document.querySelectorAll(`#transcript [data-fork="${id}"]`).forEach(el => el.classList.toggle('hot', on)); }
 
 function renderMessage(m, opts = {}) {
   const d = document.createElement('div');
@@ -440,10 +511,16 @@ document.addEventListener('mouseup', e => {
     const text = sel ? sel.toString().trim() : '';
     if (!text || !sel.rangeCount) { fab.style.display = 'none'; return; }
     const node = sel.getRangeAt(0).commonAncestorContainer;
-    const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('.msg');
-    if (!msgEl) { fab.style.display = 'none'; return; }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
-    state.pending = { line: +msgEl.dataset.line, role: msgEl.dataset.role, text };
+    const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('#transcript .msg');
+    if (!msgEl || msgEl.classList.contains('tool')) { fab.style.display = 'none'; return; }
+    const range = sel.getRangeAt(0), rect = range.getBoundingClientRect();
+    let offset = null;
+    try {
+      const hitNode = messageText(msgEl).nodes.find(x => x.node === range.startContainer);
+      if (hitNode) offset = hitNode.start + range.startOffset;
+      else { const r = document.createRange(); r.selectNodeContents(msgEl); r.setEnd(range.startContainer, range.startOffset); offset = r.toString().length; }
+    } catch (e) {}
+    state.pending = { line: +msgEl.dataset.line, role: msgEl.dataset.role, text, offset };
     fab.style.left = Math.min(rect.left + rect.width / 2 - 60, window.innerWidth - 160) + 'px';
     fab.style.top = (rect.top - 38 < 60 ? rect.bottom + 8 : rect.top - 38) + 'px';
     fab.style.display = 'block';
@@ -541,7 +618,7 @@ $('#continueText').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKe
 $('#continueModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#continueModel').value); } catch (e) {} };
 function startFork(p) {
   stopPolling();
-  state.cut = p.line; state.selection = p.text; state.role = p.role;
+  state.cut = p.line; state.selection = p.text; state.role = p.role; state.offset = p.offset;
   markCut(p.line);
   $('#quote').textContent = p.text; $('#result').style.display = 'none'; $('#question').value = '';
   showMode('new'); $('#question').focus();
@@ -550,7 +627,7 @@ function closeFork() {
   stopPolling();
   $('#app').classList.remove('forking'); state.cut = null; state.thread = null;
   document.querySelectorAll('.msg').forEach(m => m.classList.remove('cut', 'after'));
-  document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+  document.querySelectorAll('.chip, mark.anchor').forEach(c => c.classList.remove('active'));
 }
 
 // ------------------------------------------------------------ threads (answers come back here)
@@ -560,7 +637,7 @@ function openThread(id) {
   $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = '';
   const f = state.forks.find(x => x.id === id);
   if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); }
-  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
+  document.querySelectorAll('.chip, mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
   showMode('thread');
   pollThread(); state.poll = setInterval(pollThread, 1500);
 }
@@ -620,17 +697,17 @@ $('#go').onclick = async () => {
   const res = $('#result'); res.style.display = 'block'; res.innerHTML = 'Writing forked transcript…';
   try {
     const r = await fetch('/api/fork', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ path: state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value }) });
+      body: JSON.stringify({ path: state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset }) });
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     loadSessions();
-    state.forks.push({ id: out.id, line: state.cut, selection: state.selection, question: q, model: $('#model').value, created: Date.now() / 1000 });
+    state.forks.push({ id: out.id, line: state.cut, selection: state.selection, offset: state.offset, question: q, model: $('#model').value, created: Date.now() / 1000 });
     const msgEl = document.querySelector(`#transcript .msg[data-line="${state.cut}"]`);
     if (msgEl) {
       let wrap = msgEl.querySelector('.threads');
       if (!wrap) { wrap = document.createElement('div'); wrap.className = 'threads'; msgEl.appendChild(wrap); }
-      const c = document.createElement('button'); c.className = 'chip'; c.dataset.fork = out.id; c.textContent = '💬 ' + q;
-      c.onclick = e => { e.stopPropagation(); openThread(out.id); }; wrap.appendChild(c);
+      const f = state.forks[state.forks.length - 1], n = wrap.children.length + 1;
+      anchorSelection(msgEl, f, n); wrap.appendChild(makeChip(f, n));
     }
     if (out.launched === 'inline' || out.launched === 'warp' || out.launched === 'terminal') { openThread(out.id); }
     else { res.innerHTML = `<span class="ok">✓ Forked as ${out.id.slice(0, 8)}…</span> Not launched. Run this yourself:<code>${esc(out.command)}</code>`; }
