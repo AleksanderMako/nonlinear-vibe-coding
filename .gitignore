@@ -8,3 +8,13 @@ prompts/
 
 # IDE
 .idea/
+
+# app database and its side files (the real one lives in ~/Library/Application Support/claude-session-forks)
+*.db
+*.db-wal
+*.db-shm
+backups/
+runs/
+export/
+forks.json.migrated
+.pytest_cache/
