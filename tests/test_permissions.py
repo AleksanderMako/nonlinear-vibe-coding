@@ -75,7 +75,7 @@ def test_denials_in_run_state(svc, scanned, env):
     assert repo.session_view(scanned, D)["deniedCount"] == 0
     actions.ask(scanned, svc.runs, {"id": D, "question": "check the logs"}, "thread_follow_up")
     wait_runs(svc)
-    now = time.strftime("%Y-%m-%dT%H:%M:%S.500Z", time.gmtime())
+    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + 2))  # clearly after the run started
     append_tool_result(env.path(D), D, "tr-1", now, "This Bash command contains multiple operations. The following part requires approval: cd ~/x && pgrep -fl y")
     append_tool_result(env.path(D), D, "tr-2", now, "Claude requested permissions to read from /x/y.log, but you haven't granted it yet.")
     append_tool_result(env.path(D), D, "tr-3", now, "ordinary output, 3 files")

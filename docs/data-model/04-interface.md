@@ -185,6 +185,14 @@ show the approval prompt an interactive session would, so without this, reads an
 directory the session used earlier are denied ("was blocked. For security, ..."). The directories
 are visible in the run's `argv` (`GET /api/runs`). A new session has no history and gets none.
 
+Shutdown: a clean stop (window closed, SIGTERM, Ctrl-C, `atexit`) terminates every run the
+instance owns, SIGTERM then after 3 s SIGKILL to the child's process group (`claude -p` and the
+MCP servers it started), records them `killed` (signal 15) and marks the instance stopped. The
+app has no other background processes: its scan, heartbeat and run watchers are daemon threads of
+the one Python process (plus, in window mode, the WebKit processes macOS runs for the window,
+which end with it). After a `kill -9` of the app nothing can run: a `claude -p` child then finishes
+its reply on its own and exits; the next instance adopts its row (`orphaned` → `succeeded`/`lost`).
+
 Run statuses (table `run`, `GET /api/runs`): `starting`, `running`, `orphaned` (the app
 instance that started it died; another instance watches it), `succeeded`, `failed`,
 `killed`, `lost` (ended while unobserved; exit code unknown), `launched` (handed to a

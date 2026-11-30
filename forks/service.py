@@ -3,7 +3,9 @@
 1. recovery check (quick_check; damaged file moved aside; newest healthy backup copied in),
 2. migrations (yoyo), 3. restore the newest JSON export when the database had to be rebuilt
 from nothing, 4. instance registration + heartbeat, 5. legacy import (once), 6. scheduler:
-full scan, fork detection, backup when due.
+full scan, fork detection, backup when due. Shutdown (window closed, SIGTERM, Ctrl-C) goes
+through Service.stop: scheduler stopped, this instance's runs terminated (runs.terminate_all),
+instance row marked stopped. Nothing of the app outlives a clean stop.
 """
 import atexit
 import os
@@ -91,11 +93,17 @@ class Service:
             self.instance.set_port(conn, port)
 
     def stop(self):
+        """Clean shutdown: stop the scan threads, kill this instance's runs, mark the instance stopped."""
         if self._stopped.is_set():
             return
         self._stopped.set()
         if self.scheduler:
             self.scheduler.stop()
+        if self.runs:
+            try:
+                self.runs.terminate_all()
+            except Exception:  # noqa: BLE001 - shutdown must go on
+                pass
         if self.instance:
             conn = db.connect()
             try:

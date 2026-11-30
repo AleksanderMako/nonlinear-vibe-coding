@@ -10,12 +10,18 @@
    offset; 'succeeded' / 'failed' / 'killed'; then the transcript is ingested.
 5. reconcile (every poll, in every instance): runs of dead owners are adopted ('orphaned')
    while their child lives and become 'lost' once it is gone.
+6. shutdown (Service.stop: window closed, SIGTERM, Ctrl-C): terminate_all() stops every run this
+   instance owns, SIGTERM then SIGKILL to the child's process group (claude and its MCP servers),
+   and records them as 'killed'. Only a SIGKILL of the app itself leaves a child running; it is a
+   `claude -p` that ends by itself when the reply is done, and the next instance adopts its row.
 """
 import json
 import os
+import signal
 import sqlite3
 import subprocess
 import threading
+import time
 import uuid
 
 from . import config, db, instance as inst
@@ -183,6 +189,38 @@ class RunManager:
                 self.watchers.pop(run_id, None)
         if self.on_finished:
             self.on_finished(run_id)
+
+    # -------------------------------------------------------------- shutdown
+    def terminate_all(self, grace_s=3.0):
+        """Stop the runs this instance owns (app shutdown); returns their run ids.
+
+        The children were started in their own session (start_new_session), so the app's own
+        death does not reach them: SIGTERM their process group, SIGKILL whatever is still there
+        after grace_s, then record 'killed' (the watcher threads may not get to it at exit).
+        """
+        conn = db.connect()
+        try:
+            rows = conn.execute("""SELECT run_id, pid, proc_started_at FROM run
+                                   WHERE owner_instance_id = ? AND status IN ('starting', 'running', 'orphaned')""",
+                                (self.instance_id,)).fetchall()
+        finally:
+            conn.close()
+        alive = [r for r in rows if inst.process_alive(r["pid"], r["proc_started_at"])]
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            for r in alive:
+                try:
+                    os.killpg(r["pid"], sig)  # pid == pgid: the child leads its own session
+                except ProcessLookupError:
+                    pass
+            deadline = time.time() + grace_s
+            while alive and time.time() < deadline:
+                time.sleep(0.05)
+                alive = [r for r in alive if inst.process_alive(r["pid"], r["proc_started_at"])]
+            if not alive:
+                break
+        for r in rows:
+            self.finish(r["run_id"], returncode=-int(signal.SIGTERM))  # no-op for a run a watcher already closed
+        return [r["run_id"] for r in rows]
 
     # -------------------------------------------------------------- while running
     def fill_reported(self, conn):

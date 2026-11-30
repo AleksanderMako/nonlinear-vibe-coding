@@ -108,6 +108,18 @@ stays put while you browse. A parent sits where its most recently prompted
 thread would. Hover an item to see its own and its effective time; a session
 prompted in a terminal moves up after the next scan.
 
+## Stopping the app
+
+Closing the window, Cmd+Q, Ctrl-C in the terminal and a plain `kill <pid>` all stop the app
+cleanly: the scan threads stop, every reply the app started and that is still running is
+terminated (its `claude -p` process group, MCP servers included; the run is recorded as
+`killed`), and the instance is marked stopped in the database. The app has no other background
+processes: scanning, the heartbeat and the run watchers are threads of the one Python process,
+and the WebKit helper processes macOS runs for the window end with it. Only `kill -9` cannot do
+any of this; a `claude -p` child that was mid-reply then finishes on its own and exits, and the
+next start adopts its row. Replies you opened in Warp or Terminal.app are ordinary interactive
+sessions in those apps and are yours to close.
+
 ## Explore as tree
 
 **Explore as tree** in the header of an open session (shortcut: **T**, when
