@@ -35,6 +35,14 @@ session can be continued from the app, including ones started in a terminal.
 Do not continue a session here while it is open in a terminal: both would
 write to the same transcript.
 
+## Markdown
+
+Messages are rendered with [marked](https://github.com/markedjs/marked) in
+GFM mode (tables, nested lists, task lists, strikethrough, headings, quotes,
+links) and sanitised with DOMPurify. Both libraries are vendored in
+`static/vendor/` so the app works offline. Fork anchors are matched against
+the rendered text, so they survive the markdown transformation.
+
 ## Model picker
 
 Both the new-thread form and the follow-up box have a model dropdown. "Default"

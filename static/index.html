@@ -68,10 +68,30 @@
   .msg.user .role { color: var(--cyan); text-shadow: var(--glow-c); }
   .msg.assistant .role { color: var(--magenta); text-shadow: var(--glow-m); }
   .msg .role .model { color: var(--muted); text-shadow: none; letter-spacing: 0; text-transform: none; margin-left: 8px; }
-  .msg .text { white-space: pre-wrap; word-break: break-word; }
+  .msg .text { word-break: break-word; }
+  .msg .text ul, .msg .text ol { margin: .3em 0 .8em; padding-left: 1.4em; }
+  .msg .text li { margin: .15em 0; }
+  .msg .text li > p { margin: 0; }
+  .msg .text li.task { list-style: none; margin-left: -1.2em; }
+  .msg .text blockquote { margin: .6em 0; padding: 4px 12px; border-left: 2px solid var(--cyan); color: var(--muted); background: rgba(0,240,255,.04); }
+  .msg .text blockquote p { margin: 0; }
+  .msg .text hr { border: none; border-top: 1px dashed var(--border); margin: 1em 0; }
+  .msg .text a { color: var(--cyan); text-decoration: none; border-bottom: 1px dotted var(--cyan); }
+  .msg .text a:hover { text-shadow: var(--glow-c); }
+  .msg .text table { border-collapse: collapse; margin: .6em 0 1em; max-width: 100%; font-size: 13.5px; display: block; overflow-x: auto; word-break: normal; }
+  .msg .text td, .msg .text th { min-width: 120px; }
+  .msg .text td:last-child, .msg .text th:last-child { min-width: 200px; }
+  .msg .text thead th { text-align: left; font-family: "Share Tech Mono", monospace; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--acid); border-bottom: 1px solid rgba(198,255,0,.5); padding: 6px 10px; white-space: nowrap; }
+  .msg .text td { padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .msg .text tbody tr:nth-child(odd) td { background: rgba(255,255,255,.02); }
+  .msg .text tbody tr:hover td { background: rgba(0,240,255,.05); }
+  .msg .text h1, .msg .text h2 { font-size: 18px; margin: 1em 0 .4em; color: var(--acid); letter-spacing: .05em; text-transform: uppercase; }
+  .msg .text img { max-width: 100%; }
+  .msg .text del { color: var(--muted); }
+  .msg .text input[type=checkbox] { accent-color: var(--acid); margin-right: 6px; }
   .msg .text p { margin: 0 0 .7em; }
   .msg .text p:last-child { margin-bottom: 0; }
-  .msg .text h3, .msg .text h4, .msg .text h5, .msg .text h6 { margin: .9em 0 .4em; font-size: 16px; color: var(--acid); letter-spacing: .05em; text-transform: uppercase; }
+  .msg .text h3, .msg .text h4, .msg .text h5, .msg .text h6 { margin: .9em 0 .4em; font-size: 15px; color: var(--acid); letter-spacing: .05em; text-transform: uppercase; }
   .msg .text code { background: rgba(0,240,255,.08); color: var(--cyan); padding: 1px 5px; font-size: 12.5px; }
   .msg .text pre { background: #03040a; border: 1px solid var(--border); border-left: 2px solid var(--cyan); padding: 10px 12px; overflow-x: auto; white-space: pre; font-size: 12.5px; }
   .msg .text pre code { background: none; padding: 0; color: #9fe8ff; }
@@ -315,6 +335,8 @@
 </div>
 <button id="fab">Fork from here ↗</button>
 
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 const state = { sessions: [], current: null, data: null, cut: null, selection: '', forks: [], thread: null, poll: null };
@@ -411,7 +433,7 @@ function messageText(msgEl) {
     t.parentElement.closest('.role, .threads, .tool, details') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
   const nodes = []; let full = '', lastBlock = null;
   for (let t; (t = walker.nextNode());) {
-    const block = t.parentElement.closest('p, pre, li, h1, h2, h3, h4, h5, h6, .text');
+    const block = t.parentElement.closest('p, pre, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, .text');
     if (block !== lastBlock && full.length) full += '\n';   // block boundaries count as whitespace
     lastBlock = block;
     nodes.push({ node: t, start: full.length }); full += t.nodeValue;
@@ -487,18 +509,15 @@ function stripPreamble(text) {
   return lines.slice(i + 1).join('\n').trim() || text;
 }
 
-// Minimal markdown: fenced code, inline code, bold, paragraphs.
+// Markdown via marked (GFM: tables, lists, task lists, strikethrough), sanitised with DOMPurify.
+let markedReady = false;
+if (window.marked) { marked.setOptions({ gfm: true, breaks: true, headerIds: false, mangle: false }); markedReady = true; }
 function md(src) {
-  const parts = src.split(/```/);
-  return parts.map((p, i) => {
-    if (i % 2 === 1) { const nl = p.indexOf('\n'); const body = nl >= 0 ? p.slice(nl + 1) : p; return `<pre><code>${esc(body.replace(/\n$/, ''))}</code></pre>`; }
-    return p.split(/\n{2,}/).filter(x => x.trim()).map(para => {
-      const inline = esc(para).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-      const h = /^(#{1,4})\s+(.+)$/.exec(para.trim());
-      if (h && !para.trim().includes('\n')) return `<h${h[1].length + 2}>${inline.replace(/^#+\s+/, '')}</h${h[1].length + 2}>`;
-      return `<p>${inline}</p>`;
-    }).join('');
-  }).join('');
+  if (!markedReady) return `<p>${esc(src).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>`;
+  let html;
+  try { html = marked.parse(src); } catch (e) { return `<p>${esc(src)}</p>`; }
+  if (window.DOMPurify) html = DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, ADD_ATTR: ['target'] });
+  return html.replace(/<a /g, '<a target="_blank" rel="noopener" ');
 }
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
 
