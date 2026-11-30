@@ -118,8 +118,10 @@ class Handler(SimpleHTTPRequestHandler):
                 if not paths.UUID_RE.match(sid):
                     raise actions.NotFound("unknown session")
                 fam = repo.tree(conn, sid)
-                running = [n["id"] for n in fam["nodes"] if n["running"]]
-                if running:  # live tail of the running nodes, like /api/session and /api/thread
+                # live tail of running nodes (like /api/session and /api/thread) and of forks whose copied
+                # transcript is not ingested yet, so a new fork shows the same in the tree and in /api/sessions
+                running = [n["id"] for n in fam["nodes"] if n["running"] or not n["message_count"]]
+                if running:
                     cc_ingest.tail_sessions(conn, running)
                     fam = repo.tree(conn, sid)
                 return self.send_json(fam)

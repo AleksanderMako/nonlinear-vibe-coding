@@ -91,8 +91,9 @@ user documentation in the README → "Explore as tree"). Where the implementatio
 - **What the tree replaces.** The tree covers the main column *and* the thread panel; the sidebar
   stays visible (it shows the sidebar order changing while you send from cards). Underneath, the
   previous screen is left untouched, so Close returns to the same session, scroll position and open
-  thread. Close also re-reads the open session, so an exchange sent from its card while the tree was
-  open is shown.
+  thread. Close also re-reads the open session and re-renders it when its messages *or its threads*
+  changed, so an exchange sent from its card, or a fork made from its card (chip and inline mark),
+  is shown at once.
 - **Shortcut.** `T` toggles the tree when no text box has focus; `Esc` also closes it (`Esc` inside a
   card's text box first only leaves the box). `F` = fit, `C` = centre the current session, `+`/`-` zoom.
 - **50 nodes.** All cards are always rendered; collapsed cards are 270 px wide with the title clamped to
@@ -104,18 +105,27 @@ user documentation in the README → "Explore as tree"). Where the implementatio
   messages after the cut (a fork created with "just create" shows "no messages of its own yet"),
   for a root the end of its transcript. Existing fork anchors inside them are marked; clicking a mark
   centres that fork's card.
+- **Current node.** The highlighted node (**◉ current**, key `C`) is the thread open in the thread
+  panel when there is one, otherwise the main-screen session; in the first case the main-screen
+  session keeps a secondary marker (**▣ main**, dashed outline).
 - **Views.** Only **Open** records a view (`main`), like opening from the sidebar. Expanding a card or
   sending from it does not record a view; a send counts as an interaction through its run anyway.
 - **Send** uses `POST /api/continue {id}` for a root and `POST /api/thread/ask {id}` for a fork (the
   two existing composers). The card's Send button stays enabled while its run is active, so a second
   send reaches the server and the 409 is shown on the card ("A run is already active on this session
-  (409): …"). Sending auto-expands the card so the question and then the reply appear in full; the
-  preview line updates as well.
+  (409): …"). Sending auto-expands the card; the question shows at once (marked "You · sent", dashed)
+  until Claude Code writes it to the transcript, then the reply appears; the preview line updates as well.
+- **Previews** are markdown source in the API (`last_message_preview`); cards show them as plain text
+  (rendered with marked, then the text taken), for roots and forks alike.
 - **Fork from a card** answers inline only (the card's fork form has no Warp / Terminal / "just create"
   choice; those remain in the thread panel). The new card is outlined in magenta for a few seconds.
 - **Live updates** poll `GET /api/tree` every 2 s while the tree is open (the endpoint tails the
   transcripts of running nodes first). Cards whose data changed are re-filled in place, so open
-  composers, drafts and expanded cards survive a poll; new forks made elsewhere appear too.
+  composers, drafts and expanded cards survive a poll; new forks made elsewhere appear too. When a poll
+  sees a new or removed node or a run starting or ending (also from another window or the API), the
+  sidebar list is reloaded too, so its order and thread counts follow the tree. The endpoint also
+  ingests nodes whose transcript is not ingested yet (a fork just created), so a new fork shows in
+  `/api/sessions` at the same time as in the tree.
 - **API extras.** Besides the specified fields, each node has `depth`, `children` (ids in display
   order), `own_message_count`, `last_message_role`, `last_message_at` and `last_run_failed` (the error
   marker: latest run `failed`/`lost`/`killed`/`launch_failed` and none active). The response has

@@ -247,6 +247,8 @@
   .tcard .tc-flags { margin-left: auto; display: flex; gap: 6px; }
   .tcard .tc-flag { padding: 0 5px; color: #000; font-weight: 700; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); }
   .tcard .tc-flag.cur { background: var(--acid); }
+  .tcard .tc-flag.main { background: transparent; color: var(--acid); box-shadow: inset 0 0 0 1px var(--acid); }
+  .tcard.mainsession { border-color: rgba(198,255,0,.6); border-style: dashed; }
   .tcard .tc-flag.run { background: var(--cyan); animation: blink 1s steps(2) infinite; }
   .tcard .tc-flag.fail { background: #ff3b5c; }
   .tcard .tc-title { font-weight: 700; font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
@@ -266,6 +268,7 @@
   .tcard .tmsgs { max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; cursor: text; }
   .tcard .tmsgs .msg { max-width: none; margin: 0; padding: 6px 9px; font-size: 13px; }
   .tcard .tmsgs .msg .text pre { font-size: 11.5px; }
+  .tcard .tmsgs .msg.pending { opacity: .7; border-style: dashed; }
   .tcard .tc-send, .tcard .tc-fork { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--border); padding-top: 8px; }
   .tcard textarea { width: 100%; min-height: 56px; resize: vertical; padding: 7px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 13px/1.4 "Rajdhani", sans-serif; font-weight: 500; outline: none; clip-path: var(--cut); }
   .tcard textarea:focus { border-color: var(--cyan); box-shadow: inset 0 0 12px rgba(0,240,255,.12); }
@@ -823,7 +826,7 @@ document.addEventListener('mouseup', e => {
     if (!text || !sel.rangeCount) { fab.style.display = 'none'; return; }
     const node = sel.getRangeAt(0).commonAncestorContainer;
     const msgEl = (node.nodeType === 1 ? node : node.parentElement).closest('#transcript .msg, #threadMsgs .msg, .tcard .tmsgs .msg');
-    if (!msgEl || msgEl.classList.contains('tool')) { fab.style.display = 'none'; return; }
+    if (!msgEl || msgEl.classList.contains('tool') || msgEl.classList.contains('pending')) { fab.style.display = 'none'; return; }
     const card = msgEl.closest('.tcard');
     if (!!card !== isTreeOpen()) { fab.style.display = 'none'; return; }  // only the visible screen forks
     const inThread = !!msgEl.closest('#threadMsgs');
@@ -920,7 +923,8 @@ async function refreshCurrent() {
   const data = await r.json(); if (data.error && !data.messages) return;
   const t = $('#transcript');
   const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < 120;
-  if (data.messages.length !== (state.data ? state.data.messages.length : -1)) {
+  const shape = d => d ? d.messages.length + '|' + (d.forks || []).map(f => f.id).join(',') : '';
+  if (shape(data) !== shape(state.data)) {  // new messages, or new threads (chips/marks), e.g. a fork made from the tree
     renderTranscript(data);
     if (atBottom) t.scrollTop = t.scrollHeight;
   }
@@ -1126,7 +1130,7 @@ async function openTree(id) {
   setupZoom();
   const t = $('#transcript'), tb = $('#forkPanel .body:not([style*="none"])');
   tree.saved = { scroll: t.scrollTop, panelScroll: tb ? tb.scrollTop : null, panelEl: tb };
-  tree.open = true; tree.current = id; tree.fitted = false; tree.cards = {}; tree.nodes = {}; tree.order = [];
+  tree.open = true; tree.main = id; tree.current = (state.thread && id === (state.current && state.current.id)) ? state.thread : id; tree.fitted = false; tree.cards = {}; tree.nodes = {}; tree.order = [];
   $('#tvCards').innerHTML = ''; $('#tvLinks').innerHTML = ''; $('#tvName').textContent = 'loading…'; $('#tvCount').textContent = '';
   fab.style.display = 'none';
   $('#app').classList.add('treeing');
@@ -1173,6 +1177,9 @@ function renderTree(data) {
   $('#tvName').textContent = root ? root.title : '';
   $('#tvCount').textContent = `${data.nodes.length} session${data.nodes.length === 1 ? '' : 's'} · ${data.nodes.filter(n => n.running).length} running`;
   let changed = false;
+  // keep the sidebar in step with the tree: a new or removed fork, or a run starting / ending (also from elsewhere)
+  const first = !Object.keys(prev).length;
+  if (!first && (data.nodes.some(n => !prev[n.id] || prev[n.id].running !== n.running) || Object.keys(prev).some(id => !tree.nodes[id]))) loadSessions();
   for (const id of Object.keys(tree.cards)) if (!tree.nodes[id]) { tree.cards[id].el.remove(); delete tree.cards[id]; changed = true; }
   for (const n of data.nodes) {
     let c = tree.cards[n.id];
@@ -1183,7 +1190,7 @@ function renderTree(data) {
     const key = `${n.message_count}|${n.running}|${n.last_message_preview}|${n.last_run_status}`;
     if (c.key !== undefined && c.key !== key && (c.expanded || c.sending)) loadCardMsgs(c);
     // a send is over once a poll that started after it sees no active run (the run row exists before the POST returns)
-    if (c.sending && !n.running && tree.reqAt > c.sentAt) { c.sending = false; setCardStatus(c, ''); loadCardMsgs(c); loadSessions(); }
+    if (c.sending && !n.running && tree.reqAt > c.sentAt) { c.sending = false; c.pendingQ = null; setCardStatus(c, ''); loadCardMsgs(c); loadSessions(); }
     c.key = key;
   }
   const order = data.nodes.map(n => n.id + '<' + n.children.join(',')).join(';');
@@ -1231,13 +1238,15 @@ function fillCard(c, n) {
   const el = c.el;
   el.classList.toggle('root', !n.parent_id);
   el.classList.toggle('current', n.id === tree.current);
+  el.classList.toggle('mainsession', n.id === tree.main && tree.main !== tree.current);
   el.classList.toggle('running', !!n.running);
   el.classList.toggle('failed', !!n.last_run_failed);
   el.dataset.running = n.running ? '1' : '0';
   el.dataset.lastRunStatus = n.last_run_status || '';
   el.dataset.effectiveLastInteractedAt = n.effective_last_interacted_at ?? '';
   const when = n.last_interacted_at ?? n.effective_last_interacted_at;
-  const flags = (n.id === tree.current ? '<span class="tc-flag cur" title="the session open on the main screen">◉ current</span>' : '')
+  const flags = (n.id === tree.current ? `<span class="tc-flag cur" title="${tree.current === tree.main ? 'the session open on the main screen' : 'the thread open in the thread panel'}">◉ current</span>` : '')
+    + (n.id === tree.main && tree.main !== tree.current ? '<span class="tc-flag main" title="the session open on the main screen (the current node is the thread open beside it)">▣ main</span>' : '')
     + (n.running ? '<span class="tc-flag run" title="a run is active">● running</span>' : '')
     + (n.last_run_failed ? `<span class="tc-flag fail" title="last run: ${esc(n.last_run_status)}">✗ failed</span>` : '');
   const kind = n.parent_id ? `fork${n.cut_line != null ? ' · cut L' + n.cut_line : ''}` : 'root';
@@ -1247,12 +1256,14 @@ function fillCard(c, n) {
     <div class="tc-meta" title="last interacted: ${esc(fmtFull(n.last_interacted_at))}\neffective (incl. forks): ${esc(fmtFull(n.effective_last_interacted_at))}">
       <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span></div>
     ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
-    ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(n.last_message_preview)}</div>` : ''}`;
+    ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
   el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';
   el.querySelector('.tc-big').innerHTML = flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title);
   if (n.running) setCardStatus(c, 'Claude is working…', 'work');
   else if (!c.sending && el.querySelector('.tc-status.work')) setCardStatus(c, '');
 }
+// Previews are markdown source; show them as plain text (rendered by marked, then its text), for roots and forks alike.
+function plainText(src) { const d = document.createElement('div'); d.innerHTML = md(src); d.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, tr').forEach(b => b.append(' ')); return d.textContent.replace(/\s+/g, ' ').trim(); }
 function setCardStatus(c, text, cls) { const st = c.el.querySelector('.tc-status'); st.className = 'tc-status status' + (cls ? ' ' + cls : ''); st.textContent = text || ''; }
 function flash(c) { c.el.classList.add('fresh'); setTimeout(() => c.el.classList.remove('fresh'), 4000); }
 
@@ -1354,7 +1365,14 @@ async function loadCardMsgs(c) {
     d.querySelectorAll('mark.anchor').forEach(mk => { mk.onclick = e => { e.stopPropagation(); treeFocus(mk.dataset.fork); }; });
     box.appendChild(d);
   });
-  if (keep) box.scrollTop = box.scrollHeight;
+  // the question just sent shows at once, until the transcript has it (Claude Code writes it when the run starts)
+  const lastUser = [...all].reverse().find(m => m.role === 'user');
+  const has = lastUser && lastUser.blocks.some(b => b.type === 'text' && b.text.trim() === (c.pendingQ || {}).text);
+  if (c.pendingQ && !has) {
+    const d = renderMessage({ role: 'user', line: -1, uuid: '', ts: new Date(c.sentAt).toISOString(), blocks: [{ type: 'text', text: c.pendingQ.text + (c.pendingQ.images ? `\n\n_(${c.pendingQ.images} image${c.pendingQ.images === 1 ? '' : 's'})_` : '') }] });
+    d.classList.add('pending'); d.querySelector('.role span').textContent = 'You · sent'; box.appendChild(d);
+  } else if (has) c.pendingQ = null;
+  if (keep || c.pendingQ) box.scrollTop = box.scrollHeight;
   treeLayout();
 }
 
@@ -1372,7 +1390,7 @@ async function cardSend(c) {
     return;
   }
   btn.disabled = false;  // stays usable: a second send while running is answered 409 and shown here
-  ta.value = ''; c.sending = true; c.sentAt = Date.now(); setCardStatus(c, 'Claude is working…', 'work');
+  ta.value = ''; c.sending = true; c.sentAt = Date.now(); c.pendingQ = { text: q, images: body.images.length }; setCardStatus(c, 'Claude is working…', 'work');
   c.el.classList.add('running');
   if (!c.expanded) toggleExpand(c, true); else loadCardMsgs(c);
   loadSessions(); treePoll();
