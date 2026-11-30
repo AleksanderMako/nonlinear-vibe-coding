@@ -380,3 +380,13 @@ def test_http_endpoints(env, monkeypatch):
     finally:
         httpd.shutdown()
         server.SERVICE.stop()
+
+
+def test_detection_sibling_copies_attach_to_the_original(scanned):
+    """Three undetected copies of A's prefix must all attach to A, not to each other."""
+    from forks import db, detect
+    with db.write(scanned):
+        scanned.execute("UPDATE app_prompt SET anchor_id = NULL, is_reconstructed = 1")
+        scanned.execute("DELETE FROM fork")
+    found = dict(detect.detect_forks(scanned))
+    assert found == {B: A, C: A, D: A}

@@ -4,6 +4,7 @@ import os
 import re
 
 from . import db, present
+from .instance import instance_dead
 from .providers.claude_code import ingest as cc_ingest
 
 PERM_TO_UI = {"settings": ""}
@@ -325,8 +326,9 @@ def health(conn, full=False):
                    ("session", "entry", "subagent", "model_response", "content_block", "search_doc", "tool_call",
                     "attachment", "history_prompt", "instruction_file", "fork", "anchor", "run")},
         "runs": {r[0]: r[1] for r in conn.execute("SELECT status, count(*) FROM run GROUP BY status")},
-        "instances": [dict(r) for r in conn.execute(
-            "SELECT instance_id, pid, entrypoint, port, started_at, heartbeat_at FROM app_instance WHERE stopped_at IS NULL")],
+        "instances": [dict(dict(r), alive=not instance_dead(r)) for r in conn.execute(
+            """SELECT instance_id, pid, proc_started_at, entrypoint, port, started_at, heartbeat_at, stopped_at
+               FROM app_instance WHERE stopped_at IS NULL""")],
         "last_scan": db.get_setting(conn, "last_scan"),
         "last_backup": db.get_setting(conn, "last_backup"),
         "legacy_import": db.get_setting(conn, "legacy_import_done"),

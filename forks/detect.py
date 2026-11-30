@@ -51,7 +51,7 @@ def detect_forks(conn):
             cache[sid] = _main_entries(conn, sid)
         return cache[sid]
 
-    for child, parents in sorted(cands.items()):
+    def best_parent(child, parents):
         ce = entries(child)
         best = None
         for cand in parents:
@@ -63,32 +63,44 @@ def detect_forks(conn):
                     shared += 1
                 else:
                     break
-            if shared == 0:
-                continue
-            last = pmap[ce[shared - 1]["native_id"]]
-            child_rest = ce[shared:]
-            if not child_rest:
+            if shared == 0 or not ce[shared:]:
                 continue  # the child adds nothing: it is the parent (or a copy), not a fork
+            last = pmap[ce[shared - 1]["native_id"]]
             last_pos = next(i for i, e in enumerate(pe) if e["native_id"] == last["native_id"])
             parent_rest = pe[last_pos + 1:]
-            if parent_rest and parent_rest[0]["timestamp"] > child_rest[0]["timestamp"]:
+            if parent_rest and parent_rest[0]["timestamp"] > ce[shared]["timestamp"]:
                 continue  # the candidate continued later than the child: the candidate is the copy
             key = (1 if not last["inherited"] else 0, shared)
             if best is None or key > best[0]:
                 best = (key, cand, last, ce[shared - 1])
-        if best is None:
-            continue
-        _, parent, last, child_last = best
-        if child in _ancestors(conn, parent) or parent == child:
-            continue
-        cut_seq = last["seq"]
-        inherited = min(child_last["seq"] + 1, cut_seq + 1)
-        role = last["native_type"] if last["native_type"] in ("user", "assistant") else None
-        with db.write(conn):
-            if db.one(conn, "SELECT 1 FROM fork WHERE session_id = ?", child):
+        return best
+
+    # Resolve in rounds: a child whose best parent is itself still undetected waits, because once
+    # that parent is recorded as a fork its copied prefix counts as inherited and the choice can change.
+    pending = dict(cands)
+    while pending:
+        bests = {ch: best_parent(ch, ps) for ch, ps in sorted(pending.items())}
+        bests = {ch: b for ch, b in bests.items() if b is not None}
+        if not bests:
+            break
+        ready = [ch for ch, b in bests.items() if b[1] not in bests] or sorted(bests)[:1]
+        for child in ready:
+            _, parent, last, child_last = bests[child]
+            pending.pop(child, None)
+            if child in _ancestors(conn, parent) or parent == child:
                 continue
-            conn.execute("""INSERT INTO fork (session_id, parent_session_id, cut_native_id, cut_seq, cut_role,
-                            inherited_until_seq, created_by) VALUES (?, ?, ?, ?, ?, ?, 'detected')""",
-                         (child, parent, last["native_id"], cut_seq, role, max(1, inherited)))
-        found.append((child, parent))
+            cut_seq = last["seq"]
+            inherited = min(child_last["seq"] + 1, cut_seq + 1)
+            role = last["native_type"] if last["native_type"] in ("user", "assistant") else None
+            with db.write(conn):
+                if db.one(conn, "SELECT 1 FROM fork WHERE session_id = ?", child):
+                    continue
+                conn.execute("""INSERT INTO fork (session_id, parent_session_id, cut_native_id, cut_seq, cut_role,
+                                inherited_until_seq, created_by) VALUES (?, ?, ?, ?, ?, ?, 'detected')""",
+                             (child, parent, last["native_id"], cut_seq, role, max(1, inherited)))
+            found.append((child, parent))
+            cache.pop(child, None)
+        for ch in list(pending):
+            if ch not in bests:
+                pending.pop(ch)
     return found
