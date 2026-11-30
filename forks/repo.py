@@ -1,0 +1,371 @@
+"""Read queries (design §9, Q1-Q12) returning the JSON shapes the UI already consumes."""
+import json
+import os
+import re
+
+from . import db, present
+from .providers.claude_code import ingest as cc_ingest
+
+PERM_TO_UI = {"settings": ""}
+
+
+class NotFound(LookupError):
+    pass
+
+
+def _perm_ui(p):
+    return PERM_TO_UI.get(p, p) if p else ""
+
+
+def _epoch(iso):
+    return db.iso_to_epoch(iso)
+
+
+# ------------------------------------------------------------------ fork descriptors (legacy shape)
+FORK_SQL = """
+SELECT s.session_id AS id, f.parent_session_id AS source, f.cut_seq, f.cut_role, f.cut_native_id, f.created_at,
+       f.created_by, a.selection_text, a.char_offset, a.entry_native_id, p.question,
+       sp.model, sp.permission_preset, sf.path, d.path AS cwd, np.question AS root_question, np.created_at AS root_created
+FROM session s
+LEFT JOIN fork f ON f.session_id = s.session_id
+LEFT JOIN anchor a ON a.anchor_id = f.anchor_id
+LEFT JOIN app_prompt p ON p.session_id = s.session_id AND p.kind = 'fork_opening'
+LEFT JOIN app_prompt np ON np.session_id = s.session_id AND np.kind = 'new_session'
+LEFT JOIN session_pref sp ON sp.session_id = s.session_id
+LEFT JOIN source_file sf ON sf.file_id = s.file_id
+LEFT JOIN directory d ON d.directory_id = s.launch_directory_id
+"""
+
+
+def _fork_dict(conn, r):
+    if r is None:
+        return None
+    path = r["path"] or cc_ingest.session_file_path(conn, r["id"])
+    if r["source"]:
+        cwd = r["cwd"]
+        if not cwd:
+            cwd = db.one(conn, """SELECT d.path FROM session s JOIN directory d ON d.directory_id = s.launch_directory_id
+                                  WHERE s.session_id = ?""", r["source"])
+        return {"id": r["id"], "root": False, "source": r["source"], "path": path, "cwd": cwd, "line": r["cut_seq"],
+                "uuid": r["cut_native_id"], "role": r["cut_role"], "selection": r["selection_text"] or "",
+                "offset": r["char_offset"], "question": r["question"] or "", "model": r["model"],
+                "perm": _perm_ui(r["permission_preset"]), "created": _epoch(r["created_at"]), "createdBy": r["created_by"]}
+    if r["root_question"] is not None:
+        return {"id": r["id"], "root": True, "source": None, "path": path, "cwd": r["cwd"], "line": -1, "selection": "",
+                "question": r["root_question"], "model": r["model"], "perm": _perm_ui(r["permission_preset"]),
+                "created": _epoch(r["root_created"])}
+    if r["model"] is not None or r["permission_preset"] is not None:
+        return {"id": r["id"], "root": True, "external": True, "source": None, "path": path, "cwd": r["cwd"], "line": -1,
+                "selection": "", "question": "", "model": r["model"], "perm": _perm_ui(r["permission_preset"]), "created": None}
+    return None
+
+
+def fork_info(conn, session_id):
+    return _fork_dict(conn, conn.execute(FORK_SQL + " WHERE s.session_id = ?", (session_id,)).fetchone())
+
+
+# ------------------------------------------------------------------ Q1 session list
+def list_sessions(conn):
+    rows = conn.execute("""
+        SELECT l.*, sf.path, sf.size_bytes, sf.mtime_ns
+        FROM v_session_list l
+        JOIN session s ON s.session_id = l.session_id
+        LEFT JOIN source_file sf ON sf.file_id = s.file_id
+        WHERE l.title IS NOT NULL AND l.message_count > 0""").fetchall()
+    forks = {r["id"]: _fork_dict(conn, r) for r in conn.execute(FORK_SQL + """
+        WHERE s.session_id IN (SELECT session_id FROM fork UNION SELECT session_id FROM app_prompt
+                               UNION SELECT session_id FROM session_pref)""")}
+    first = {r[0]: r[1] for r in conn.execute("SELECT session_id, first_prompt FROM v_session_title")}
+    out = []
+    for r in rows:
+        fork = forks.get(r["session_id"])
+        depth = r["depth"] or 0
+        title = present.clean_title(r["title"])
+        if r["origin"] == "fork":
+            title = "↳ " * depth + present.clean_title(title)
+        mtime = _epoch(r["last_activity_at"]) or ((r["mtime_ns"] or 0) / 1e9)
+        out.append({
+            "id": r["session_id"], "path": r["path"] or cc_ingest.session_file_path(conn, r["session_id"]),
+            "project": present.project_label(r["cwd"]), "cwd": r["cwd"], "title": title,
+            "titleSource": r["title_source"], "firstPrompt": present.clean_title(first.get(r["session_id"])),
+            "mtime": mtime, "size": r["size_bytes"], "messageCount": r["message_count"],
+            "ownMessageCount": r["own_message_count"], "fork": fork, "depth": depth,
+            "rootSessionId": r["root_session_id"], "origin": r["origin"],
+            "transcriptStatus": r["transcript_status"], "running": bool(r["running"]),
+            "openInCli": bool(r["open_in_cli"]),
+        })
+    out.sort(key=lambda s: s["mtime"] or 0, reverse=True)
+    return out
+
+
+# ------------------------------------------------------------------ Q2/Q3 transcript and thread messages
+def messages(conn, session_id, own_only=False):
+    rows = conn.execute(f"""
+        SELECT m.entry_id, m.seq, m.native_id, m.role, m.model, m.timestamp, m.inherited,
+               b.block_id, b.position, b.block_type, b.text, b.tool_name, b.input_json, b.is_error, a.sha256,
+               ce.is_meta
+        FROM v_message m
+        JOIN v_block b ON b.entry_id = m.entry_id
+        LEFT JOIN attachment a ON a.attachment_id = b.attachment_id
+        LEFT JOIN cc_entry ce ON ce.entry_id = m.entry_id
+        WHERE m.session_id = ? {"AND m.inherited = 0" if own_only else ""}
+          AND coalesce(ce.is_sidechain, 0) = 0
+          AND m.entry_id NOT IN (SELECT entry_id FROM v_redundant_marker_entry)
+        ORDER BY m.seq, b.position""", (session_id,)).fetchall()
+    markers = {}
+    for r in conn.execute("""SELECT im.block_id, im.path, a.sha256 FROM cc_image_marker im
+                             JOIN content_block b ON b.block_id = im.block_id JOIN entry e ON e.entry_id = b.entry_id
+                             LEFT JOIN attachment a ON a.attachment_id = im.attachment_id
+                             WHERE e.session_id = ?""", (session_id,)):
+        markers.setdefault(r["block_id"], {})[r["path"]] = r["sha256"]
+    out, cur, cur_id = [], None, None
+    for r in rows:
+        if r["entry_id"] != cur_id:
+            if cur is not None:
+                _push(out, cur)
+            cur_id = r["entry_id"]
+            role = "assistant" if r["role"] == "assistant" else "tool" if r["role"] == "tool_result" else "user"
+            cur = {"line": r["seq"], "uuid": r["native_id"], "role": role,
+                   "model": r["model"] if r["role"] == "assistant" else None, "ts": r["timestamp"], "blocks": [],
+                   "_meta": bool(r["is_meta"]), "inherited": bool(r["inherited"])}
+        bt = r["block_type"]
+        if bt == "text":
+            text = present.clean_text(r["text"])
+            if text:
+                cur["blocks"].extend(present.text_blocks_with_images(text, markers.get(r["block_id"])))
+        elif bt == "tool_call":
+            cur["blocks"].append({"type": "tool_use", "name": r["tool_name"] or "?",
+                                  "summary": present.summarize_tool_input(r["tool_name"], r["input_json"])})
+        elif bt == "tool_result":
+            cur["blocks"].append({"type": "tool_result", "text": (r["text"] or "")[:present.TOOL_TEXT_MAX],
+                                  "isError": bool(r["is_error"])})
+        elif bt == "thinking" and r["text"]:
+            cur["blocks"].append({"type": "thinking", "text": r["text"][:present.THINKING_MAX]})
+        elif bt == "image" and r["sha256"]:
+            cur["blocks"].append({"type": "image", "src": present.attachment_url(r["sha256"])})
+    if cur is not None:
+        _push(out, cur)
+    return out
+
+
+def _push(out, m):
+    meta = m.pop("_meta")
+    if not m["blocks"]:
+        return
+    # Claude Code records a pasted image twice: inline and as a marker-only meta line. Skip the copy.
+    if (meta and all(b["type"] == "image" for b in m["blocks"]) and out
+            and any(b["type"] == "image" for b in out[-1]["blocks"])):
+        return
+    if m["role"] == "user" and all(b["type"] == "tool_result" for b in m["blocks"]):
+        m["role"] = "tool"
+    out.append(m)
+
+
+def session_meta(conn, session_id):
+    r = conn.execute("""SELECT d.path AS cwd, t.title,
+                               (SELECT e.git_branch FROM entry e WHERE e.session_id = s.session_id AND e.thread_key = ''
+                                  AND e.git_branch IS NOT NULL ORDER BY e.seq LIMIT 1) AS branch
+                        FROM session s LEFT JOIN directory d ON d.directory_id = s.launch_directory_id
+                        LEFT JOIN v_session_title t ON t.session_id = s.session_id WHERE s.session_id = ?""",
+                     (session_id,)).fetchone()
+    if r is None:
+        return {"cwd": None, "sessionId": session_id, "gitBranch": None, "title": None}
+    return {"cwd": r["cwd"], "sessionId": session_id, "gitBranch": r["branch"],
+            "title": present.clean_title(r["title"]) or None}
+
+
+# ------------------------------------------------------------------ Q7 running state
+def activity(conn, session_id):
+    r = conn.execute("""SELECT a.active_run_id, a.open_in_cli, a.last_run_status, a.last_run_stderr,
+                               (SELECT result_status FROM run WHERE session_id = a.session_id ORDER BY started_at DESC LIMIT 1) AS rs,
+                               (SELECT stdout FROM run WHERE session_id = a.session_id ORDER BY started_at DESC LIMIT 1) AS so
+                        FROM v_session_activity a WHERE a.session_id = ?""", (session_id,)).fetchone()
+    if r is None:
+        return {"running": False, "error": None, "openInCli": False, "lastRunStatus": None}
+    error = None
+    if r["last_run_status"] in ("failed", "lost", "killed", "launch_failed") and r["rs"] != "success":
+        error = (r["last_run_stderr"] or "").strip()
+        if not error and r["last_run_status"] == "lost":
+            error = "the run ended while no app instance was watching it (exit code unknown)"
+        error = (error or "claude exited with an error")[-2000:]
+    return {"running": r["active_run_id"] is not None, "error": error, "openInCli": bool(r["open_in_cli"]),
+            "lastRunStatus": r["last_run_status"]}
+
+
+# ------------------------------------------------------------------ Q4 chips / children
+def chips(conn, host_session_id):
+    """Threads anchored in this session, numbered per anchored message (v_chip)."""
+    out = []
+    for c in conn.execute("""SELECT v.*, (SELECT m.seq FROM v_main_entry m WHERE m.session_id = v.host_session_id
+                                           AND m.native_id = v.entry_native_id) AS cur_seq
+                             FROM v_chip v WHERE v.host_session_id = ? ORDER BY v.seq, v.chip_no""", (host_session_id,)):
+        f = fork_info(conn, c["thread_session_id"]) or {}
+        f.update({"id": c["thread_session_id"], "line": c["cur_seq"], "anchorLine": c["seq"], "n": c["chip_no"],
+                  "selection": c["selection_text"], "offset": c["char_offset"], "running": bool(c["running"]),
+                  "orphan": c["cur_seq"] is None})
+        out.append(f)
+    out.sort(key=lambda f: (f.get("created") or 0, f["id"]))
+    return out
+
+
+def children(conn, session_id, cut_native_id=None):
+    """Q5: forks of a session (optionally of one message)."""
+    q = "SELECT session_id FROM fork WHERE parent_session_id = ?"
+    args = [session_id]
+    if cut_native_id:
+        q += " AND cut_native_id = ?"
+        args.append(cut_native_id)
+    return [r[0] for r in conn.execute(q + " ORDER BY created_at", args)]
+
+
+def breadcrumbs(conn, session_id):
+    """Q5 breadcrumbs, root first."""
+    return [dict(r) for r in conn.execute("""
+        WITH RECURSIVE up(session_id, lvl) AS (
+            SELECT ?, 0
+            UNION ALL
+            SELECT f.parent_session_id, up.lvl + 1 FROM up JOIN fork f ON f.session_id = up.session_id WHERE up.lvl < 64)
+        SELECT up.lvl, up.session_id, t.title FROM up LEFT JOIN v_session_title t USING (session_id)
+        ORDER BY up.lvl DESC""", (session_id,))]
+
+
+def session_view(conn, session_id):
+    data = {"id": session_id, "meta": session_meta(conn, session_id), "messages": messages(conn, session_id)}
+    data["path"] = cc_ingest.session_file_path(conn, session_id)
+    data.update(activity(conn, session_id))
+    data["forks"] = chips(conn, session_id)
+    data["transcriptStatus"] = db.one(conn, """SELECT coalesce(sf.status, 'pending') FROM session s
+                                              LEFT JOIN source_file sf ON sf.file_id = s.file_id WHERE s.session_id = ?""", session_id)
+    return data
+
+
+def thread_view(conn, session_id):
+    if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", session_id):
+        raise NotFound("unknown fork")
+    f = fork_info(conn, session_id)
+    if f is None:
+        m = session_meta(conn, session_id)
+        f = {"id": session_id, "root": True, "source": None, "line": -1, "selection": "", "question": "",
+             "path": cc_ingest.session_file_path(conn, session_id), "cwd": m["cwd"], "model": None, "perm": ""}
+    msgs = messages(conn, session_id, own_only=bool(f.get("source")))
+    data = {"fork": f, "messages": msgs, "forks": chips(conn, session_id),
+            "crumbs": [{"id": c["session_id"], "title": present.clean_title(c["title"])} for c in breadcrumbs(conn, session_id)]}
+    data.update(activity(conn, session_id))
+    return data
+
+
+# ------------------------------------------------------------------ Q8 costs
+def costs(conn, session_id):
+    by_model = [dict(r) for r in conn.execute("""
+        SELECT model, count(*) AS responses, sum(input_tokens) AS input_tokens, sum(output_tokens) AS output_tokens,
+               sum(cache_write_tokens) AS cache_write_tokens, sum(cache_read_tokens) AS cache_read_tokens,
+               sum(cost_usd) AS list_cost_usd
+        FROM v_response_cost WHERE session_id = ? AND inherited = 0 GROUP BY model ORDER BY model""", (session_id,))]
+    r = conn.execute("""SELECT cumulative_cost_usd, inherited_cost_usd FROM v_session_cost WHERE session_id = ?""",
+                     (session_id,)).fetchone()
+    cum = r["cumulative_cost_usd"] if r else None
+    inh = r["inherited_cost_usd"] if r else 0
+    runs = db.one(conn, "SELECT sum(result_cost_usd) FROM run WHERE session_id = ?", session_id)
+    return {"session_id": session_id, "by_model": by_model, "cumulative_cost_usd": cum, "inherited_cost_usd": inh,
+            "own_cost_usd": (cum - inh) if cum is not None else None, "app_runs_cost_usd": runs}
+
+
+# ------------------------------------------------------------------ Q9 search
+def fts_query(q):
+    """User text -> a safe FTS5 query: every token quoted; a trailing * keeps prefix search."""
+    toks = re.findall(r'[^\s"]+', q or "")
+    parts = []
+    for t in toks[:20]:
+        star = t.endswith("*") and len(t) > 1
+        t = t.rstrip("*")
+        if t:
+            parts.append('"' + t.replace('"', '""') + '"' + ("*" if star else ""))
+    return " ".join(parts)
+
+
+def search(conn, q, limit=50):
+    fq = fts_query(q)
+    if not fq:
+        return []
+    rows = conn.execute("""
+        SELECT e.session_id, e.native_id, e.seq, e.role, e.timestamp, d.kind,
+               snippet(search_fts, 0, '[', ']', '…', 12) AS hit, t.title
+        FROM search_fts
+        JOIN search_doc d ON d.block_id = search_fts.rowid
+        JOIN content_block b ON b.block_id = search_fts.rowid
+        JOIN v_main_entry e ON e.entry_id = b.entry_id
+        LEFT JOIN v_session_title t ON t.session_id = e.session_id
+        WHERE search_fts MATCH ? AND e.inherited = 0
+        ORDER BY rank LIMIT ?""", (fq, int(limit))).fetchall()
+    return [{"session_id": r["session_id"], "uuid": r["native_id"], "line": r["seq"], "role": r["role"],
+             "ts": r["timestamp"], "kind": r["kind"], "snippet": r["hit"], "title": present.clean_title(r["title"])}
+            for r in rows]
+
+
+# ------------------------------------------------------------------ Q11 health
+def health(conn, full=False):
+    integrity = conn.execute("PRAGMA integrity_check" if full else "PRAGMA quick_check").fetchone()[0]
+    fk = conn.execute("PRAGMA foreign_key_check").fetchall()
+    out = {
+        "db_path": conn.execute("PRAGMA database_list").fetchone()["file"],
+        "integrity": integrity, "integrity_mode": "integrity_check" if full else "quick_check",
+        "journal_mode": conn.execute("PRAGMA journal_mode").fetchone()[0],
+        "foreign_key_violations": len(fk),
+        "fts": {"search_fts": db.fts_integrity(conn, "search_fts"), "history_fts": db.fts_integrity(conn, "history_fts")},
+        "dangling_parents": db.one(conn, "SELECT count(*) FROM v_dangling_parent"),
+        "branch_points": db.one(conn, "SELECT count(*) FROM v_branch_point"),
+        "duplicate_entries": db.one(conn, "SELECT count(*) - count(DISTINCT session_id || '|' || thread_key || '|' || native_id) FROM entry"),
+        "orphan_anchors": [dict(r) for r in conn.execute(
+            "SELECT anchor_id, session_id, entry_native_id, seq, substr(selection_text, 1, 80) AS selection FROM v_orphan_anchor")],
+        "orphan_forks": [dict(r) for r in conn.execute(
+            "SELECT session_id, parent_session_id, cut_native_id, cut_seq, created_by FROM v_orphan_fork")],
+        "files": {r[0]: r[1] for r in conn.execute("SELECT status, count(*) FROM source_file GROUP BY status")},
+        "file_errors": [dict(r) for r in conn.execute("SELECT path, error FROM source_file WHERE status = 'error' LIMIT 20")],
+        "counts": {t: db.one(conn, f"SELECT count(*) FROM {t}") for t in
+                   ("session", "entry", "subagent", "model_response", "content_block", "search_doc", "tool_call",
+                    "attachment", "history_prompt", "instruction_file", "fork", "anchor", "run")},
+        "runs": {r[0]: r[1] for r in conn.execute("SELECT status, count(*) FROM run GROUP BY status")},
+        "instances": [dict(r) for r in conn.execute(
+            "SELECT instance_id, pid, entrypoint, port, started_at, heartbeat_at FROM app_instance WHERE stopped_at IS NULL")],
+        "last_scan": db.get_setting(conn, "last_scan"),
+        "last_backup": db.get_setting(conn, "last_backup"),
+        "legacy_import": db.get_setting(conn, "legacy_import_done"),
+        "recovery": db.get_setting(conn, "last_recovery"),
+        "migrations": [r[0] for r in conn.execute("SELECT migration_id FROM _yoyo_migration ORDER BY applied_at_utc")],
+    }
+    out["ok"] = (integrity == "ok" and not fk and out["fts"]["search_fts"] == "ok"
+                 and out["fts"]["history_fts"] == "ok" and out["duplicate_entries"] == 0)
+    return out
+
+
+def runs_for(conn, session_id=None, run_id=None, limit=50):
+    q = "SELECT * FROM run"
+    args = []
+    if run_id is not None:
+        q += " WHERE run_id = ?"
+        args.append(run_id)
+    elif session_id:
+        q += " WHERE session_id = ?"
+        args.append(session_id)
+    q += " ORDER BY started_at DESC LIMIT ?"
+    args.append(limit)
+    out = []
+    for r in conn.execute(q, args):
+        d = dict(r)
+        d["argv"] = json.loads(d.pop("argv_json"))
+        d["entries"] = [dict(e) for e in conn.execute("SELECT entry_id, native_id, role, timestamp FROM v_run_entry WHERE run_id = ?",
+                                                      (r["run_id"],))]
+        for k in ("stdout", "stderr"):
+            if d.get(k) and len(d[k]) > 4000:
+                d[k] = d[k][-4000:]
+        out.append(d)
+    return out
+
+
+def attachment(conn, sha256):
+    return conn.execute("SELECT media_type, content FROM attachment WHERE sha256 = ?", (sha256,)).fetchone()
+
+
+def directories(conn):
+    return [r[0] for r in conn.execute("SELECT DISTINCT d.path FROM session s JOIN directory d ON d.directory_id = s.launch_directory_id")
+            if r[0] and os.path.isdir(r[0])]

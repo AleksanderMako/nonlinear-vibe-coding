@@ -1,0 +1,285 @@
+"""How app actions write (design §8.4): fork, new session, continue / follow-up, terminal launch.
+
+Each action is one BEGIN IMMEDIATE transaction that inserts every row it implies (session
+placeholder, anchor, fork, prompt, images, preferences, run); the child process is spawned
+after the commit. "Already running" is the partial unique index run_one_active_per_session.
+"""
+import base64
+import hashlib
+import json
+import os
+import uuid
+
+from . import config, db, runs
+from .providers.claude_code import fork as cc_fork, ingest as cc_ingest, paths, runner
+
+
+class BadRequest(ValueError):
+    pass
+
+
+class NotFound(LookupError):
+    pass
+
+
+class Conflict(Exception):
+    pass
+
+
+def _preset(conn, perm):
+    p = perm or "settings"
+    if not db.one(conn, "SELECT 1 FROM permission_preset WHERE preset_key = ?", p):
+        raise BadRequest("unknown permission preset")
+    return p
+
+
+def _target(launch):
+    if launch not in ("inline", "warp", "terminal", "none"):
+        raise BadRequest("unknown launch target")
+    return launch
+
+
+def _store_images(conn, prompt_id, image_blocks):
+    """Images are content-addressed attachments; the stored stdin payload references them by sha256."""
+    stored = []
+    for pos, b in enumerate(image_blocks):
+        data = base64.b64decode(b["source"]["data"])
+        sha = hashlib.sha256(data).hexdigest()
+        conn.execute("""INSERT INTO attachment (sha256, kind, media_type, byte_size, content) VALUES (?, 'image', ?, ?, ?)
+                        ON CONFLICT (sha256) DO NOTHING""", (sha, b["source"]["media_type"], len(data), data))
+        aid = db.one(conn, "SELECT attachment_id FROM attachment WHERE sha256 = ?", sha)
+        conn.execute("INSERT INTO prompt_attachment (prompt_id, position, attachment_id) VALUES (?, ?, ?)", (prompt_id, pos, aid))
+        stored.append(sha)
+    return stored
+
+
+def _stored_payload(payload, shas):
+    if not payload:
+        return None
+    o = json.loads(payload)
+    i = 0
+    for b in o["message"]["content"]:
+        if b.get("type") == "image":
+            b["source"] = {"$attachment": shas[i]}
+            i += 1
+    return json.dumps(o)
+
+
+def _ensure_session(conn, sid, cwd_or_path, is_path=False):
+    enc = os.path.basename(os.path.dirname(cwd_or_path)) if is_path else paths.encode_cwd(cwd_or_path)
+    ing = cc_ingest.Ingester(conn)
+    pid = ing.project(enc)
+    conn.execute("INSERT INTO session (session_id, provider, native_session_id) VALUES (?, 'claude_code', ?) ON CONFLICT DO NOTHING",
+                 (sid, sid))
+    conn.execute("INSERT INTO cc_session (session_id, cc_project_id) VALUES (?, ?) ON CONFLICT DO NOTHING", (sid, pid))
+
+
+def _pref(conn, sid, model, preset, target):
+    conn.execute("""INSERT INTO session_pref (session_id, model, permission_preset, launch_target, updated_at)
+                    VALUES (?, ?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET model = excluded.model,
+                      permission_preset = excluded.permission_preset,
+                      launch_target = coalesce(excluded.launch_target, launch_target), updated_at = excluded.updated_at""",
+                 (sid, model, preset, target if target in ("inline", "warp", "terminal") else None, db.now_iso()))
+
+
+def _config_prefix():
+    return "" if config.claude_dir_is_default() else f"CLAUDE_CONFIG_DIR={runner.sh_quote(config.claude_dir())} "
+
+
+def _launch(conn, mgr, *, sid, prompt_id, target, mode, model, preset, cwd, prompt, image_blocks, transcript_path):
+    """Insert the run for an inline or terminal launch (inside the transaction); returns a post-commit callable."""
+    if target == "none":
+        return lambda: {"launched": None}
+    if target == "inline":
+        argv, sfmt, payload = runner.build_argv(mode, sid, prompt, model, runs.preset_argv(conn, preset), image_blocks)
+        shas = _store_images(conn, prompt_id, image_blocks) if image_blocks else []
+        try:
+            run_id = runs.insert_run(conn, session_id=sid, prompt_id=prompt_id, target="inline", mode=mode, model=model,
+                                     preset=preset, argv=argv, cwd=cwd, owner_instance_id=mgr.instance_id,
+                                     transcript_path=transcript_path, stdin_format=sfmt,
+                                     stdin_payload_stored=_stored_payload(payload, shas))
+        except runs.RunConflict as e:
+            raise Conflict(str(e)) from e
+        return lambda: (mgr.spawn(run_id, payload), {"launched": "inline", "run_id": run_id})[1]
+    # Interactive terminal: the prompt goes through a file, like the legacy prompts/<id>.txt.
+    if image_blocks:
+        raise BadRequest("images only work with an inline answer")
+    run_uuid_hint = str(uuid.uuid4())
+    prompt_file = None
+    if prompt:
+        os.makedirs(config.runs_dir(), exist_ok=True)
+        prompt_file = os.path.join(config.runs_dir(), run_uuid_hint + ".prompt.txt")
+        with open(prompt_file, "w") as f:
+            f.write(prompt)
+        conn.execute("UPDATE app_prompt SET prompt_file_path = ? WHERE prompt_id = ?", (prompt_file, prompt_id))
+    iargv = runner.interactive_argv(mode, sid, model) + runs.preset_argv(conn, preset)
+    command = runner.interactive_command(cwd, [_config_prefix() + iargv[0]] + [runner.sh_quote(a) if " " in a else a for a in iargv[1:]],
+                                         prompt_file)
+    try:
+        run_id = runs.insert_run(conn, session_id=sid, prompt_id=prompt_id, target=target, mode=mode, model=model,
+                                 preset=preset, argv=iargv, cwd=cwd, owner_instance_id=mgr.instance_id,
+                                 transcript_path=transcript_path, shell_command=command, status="launched")
+    except runs.RunConflict as e:
+        raise Conflict(str(e)) from e
+
+    def go():
+        launched = runner.launch_warp(sid, cwd, command) if target == "warp" else runner.launch_terminal(command)
+        if not launched:
+            with db.connection() as c2, db.write(c2):
+                c2.execute("UPDATE run SET status = 'launch_failed', ended_at = ? WHERE run_id = ?", (db.now_iso(), run_id))
+        return {"launched": launched, "run_id": run_id, "command": command}
+    return go
+
+
+# ------------------------------------------------------------------ fork
+def fork(conn, mgr, body):
+    path = body.get("path") or ""
+    sid = body.get("session_id") or body.get("id")
+    if path:
+        if not paths.is_transcript_path(path):
+            raise BadRequest("bad path")
+        sid = os.path.basename(path)[:-6]
+    if not sid or not paths.UUID_RE.match(sid):
+        raise BadRequest("bad session id")
+    try:
+        line = int(body["line"])
+    except (KeyError, TypeError, ValueError):
+        raise BadRequest("line is required") from None
+    want_uuid = body.get("uuid") or None
+    question = (body.get("question") or "").strip()
+    if not question:
+        raise BadRequest("a question is required")
+    selection = (body.get("selection") or "").strip()[:2000] or "-"
+    offset = body.get("offset") if isinstance(body.get("offset"), int) and body.get("offset") >= 0 else None
+    target = _target(body.get("launch") or "inline")
+    model = runner.check_model(body.get("model") or None)
+    preset = _preset(conn, body.get("perm"))
+    image_blocks = runner.clean_images(body.get("images"))
+    if image_blocks and target != "inline":
+        raise BadRequest("images only work with an inline answer")
+    parent_path = cc_ingest.session_file_path(conn, sid) if not path else path
+    if not parent_path or not os.path.exists(parent_path):
+        raise NotFound("parent transcript not found")
+    new_id = str(uuid.uuid4())
+    copy = None
+    with db.write(conn):
+        cc_ingest.ingest_session_file(conn, parent_path)  # the selected line is present even while it is being tailed
+        pfile = db.one(conn, "SELECT file_id FROM session WHERE session_id = ?", sid)
+        e = conn.execute("SELECT native_id, native_type FROM entry WHERE file_id = ? AND seq = ? AND thread_key = ''",
+                         (pfile, line)).fetchone()
+        if e is None:
+            raise NotFound("no message at that line")
+        if want_uuid and e["native_id"] != want_uuid:
+            raise Conflict("the transcript changed: the message at that line is not the one selected")
+        copy = cc_fork.copy_prefix(parent_path, line, new_id)
+        try:
+            cwd = copy["cwd"] or db.one(conn, """SELECT d.path FROM session s JOIN directory d ON d.directory_id = s.launch_directory_id
+                                                 WHERE s.session_id = ?""", sid) or os.path.expanduser("~")
+            role = e["native_type"] if e["native_type"] in ("user", "assistant") else "user"
+            prompt = runner.build_prompt(selection, question, role)
+            _ensure_session(conn, new_id, copy["path"], is_path=True)
+            anchor_id = conn.execute("""INSERT INTO anchor (session_id, entry_native_id, seq, selection_text, char_offset)
+                                        VALUES (?, ?, ?, ?, ?) RETURNING anchor_id""",
+                                     (sid, e["native_id"], line, selection, offset)).fetchone()[0]
+            conn.execute("""INSERT INTO fork (session_id, parent_session_id, cut_native_id, cut_seq, cut_role, inherited_until_seq,
+                            dropped_call_ids, anchor_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'app')""",
+                         (new_id, sid, e["native_id"], line, role, copy["inherited_until_seq"],
+                          json.dumps(copy["dropped_call_ids"]) if copy["dropped_call_ids"] else None, anchor_id))
+            prompt_id = conn.execute("""INSERT INTO app_prompt (session_id, kind, template, anchor_id, question, composed_text)
+                                        VALUES (?, 'fork_opening', 'fork_quote_v1', ?, ?, ?) RETURNING prompt_id""",
+                                     (new_id, anchor_id, question, prompt)).fetchone()[0]
+            _pref(conn, new_id, model, preset, target)
+            post = _launch(conn, mgr, sid=new_id, prompt_id=prompt_id, target=target, mode="resume", model=model,
+                           preset=preset, cwd=cwd, prompt=prompt, image_blocks=image_blocks, transcript_path=copy["path"])
+        except BaseException:
+            try:
+                os.remove(copy["path"])
+            except OSError:
+                pass
+            raise
+    res = post()
+    command = res.get("command") or (f"{_config_prefix()}cd {runner.sh_quote(cwd)} && claude --resume {new_id}")
+    return {"id": new_id, "path": copy["path"], "command": command, "cwd": cwd, "prompt": prompt,
+            "launched": res.get("launched"), "run_id": res.get("run_id")}
+
+
+# ------------------------------------------------------------------ new session
+def new_session(conn, mgr, body):
+    cwd = os.path.expanduser((body.get("cwd") or "").strip())
+    if not cwd or not os.path.isdir(cwd):
+        raise BadRequest(f"not a directory: {cwd}")
+    cwd = os.path.realpath(cwd)
+    prompt = (body.get("prompt") or "").strip()
+    if not prompt:
+        raise BadRequest("a prompt is required")
+    target = _target(body.get("launch") or "inline")
+    if target == "none":
+        raise BadRequest("unknown launch target")
+    model = runner.check_model(body.get("model") or None)
+    preset = _preset(conn, body.get("perm"))
+    image_blocks = runner.clean_images(body.get("images"))
+    new_id = str(uuid.uuid4())
+    tpath = paths.transcript_path(cwd, new_id)
+    with db.write(conn):
+        _ensure_session(conn, new_id, cwd)
+        prompt_id = conn.execute("""INSERT INTO app_prompt (session_id, kind, template, question, composed_text)
+                                    VALUES (?, 'new_session', 'verbatim', ?, ?) RETURNING prompt_id""",
+                                 (new_id, prompt[:1000], prompt)).fetchone()[0]
+        _pref(conn, new_id, model, preset, target)
+        post = _launch(conn, mgr, sid=new_id, prompt_id=prompt_id, target=target, mode="new", model=model, preset=preset,
+                       cwd=cwd, prompt=prompt, image_blocks=image_blocks, transcript_path=tpath)
+    res = post()
+    return {"id": new_id, "path": tpath, "cwd": cwd, "launched": res.get("launched"), "command": res.get("command"),
+            "run_id": res.get("run_id")}
+
+
+# ------------------------------------------------------------------ continue / follow-up
+def session_cwd(conn, sid):
+    cwd = db.one(conn, """SELECT d.path FROM session s JOIN directory d ON d.directory_id = s.launch_directory_id
+                          WHERE s.session_id = ?""", sid)
+    if not cwd:
+        cwd = db.one(conn, """SELECT d.path FROM run r JOIN directory d ON d.directory_id = r.cwd_directory_id
+                              WHERE r.session_id = ? ORDER BY r.started_at LIMIT 1""", sid)
+    return cwd or os.path.expanduser("~")
+
+
+def ask(conn, mgr, body, kind):
+    """kind: 'continue' (main composer) or 'thread_follow_up' (thread panel)."""
+    sid = body.get("id") or body.get("session_id")
+    path = body.get("path") or ""
+    if path:
+        if not paths.is_transcript_path(path):
+            raise BadRequest("bad path")
+        sid = os.path.basename(path)[:-6]
+    if not sid or not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
+        raise NotFound("unknown fork" if kind == "thread_follow_up" else "unknown session")
+    question = (body.get("question") or "").strip()
+    if not question:
+        raise BadRequest("a question is required")
+    model = runner.check_model(body.get("model") or None)
+    preset = _preset(conn, body.get("perm"))
+    image_blocks = runner.clean_images(body.get("images"))
+    cwd = session_cwd(conn, sid)
+    tpath = cc_ingest.session_file_path(conn, sid)
+    with db.write(conn):
+        prompt_id = conn.execute("""INSERT INTO app_prompt (session_id, kind, template, question, composed_text)
+                                    VALUES (?, ?, 'verbatim', ?, ?) RETURNING prompt_id""",
+                                 (sid, kind, question, question)).fetchone()[0]
+        _pref(conn, sid, model, preset, "inline")
+        post = _launch(conn, mgr, sid=sid, prompt_id=prompt_id, target="inline", mode="resume", model=model, preset=preset,
+                       cwd=cwd, prompt=question, image_blocks=image_blocks, transcript_path=tpath)
+    res = post()
+    return {"ok": True, "id": sid, "run_id": res.get("run_id")}
+
+
+def open_in_terminal(conn, mgr, body):
+    sid = body.get("id") or ""
+    if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
+        raise NotFound("unknown fork")
+    target = "warp" if body.get("launch") == "warp" else "terminal"
+    cwd = session_cwd(conn, sid)
+    with db.write(conn):  # like before: `cd <cwd> && claude --resume <id>`, the terminal's own settings apply
+        post = _launch(conn, mgr, sid=sid, prompt_id=None, target=target, mode="resume", model=None, preset="settings",
+                       cwd=cwd, prompt=None, image_blocks=[], transcript_path=cc_ingest.session_file_path(conn, sid))
+    res = post()
+    return {"launched": res.get("launched"), "command": res.get("command"), "run_id": res.get("run_id")}

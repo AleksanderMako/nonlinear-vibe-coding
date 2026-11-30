@@ -6,7 +6,8 @@ import webbrowser
 
 import server
 
-httpd = server.serve(0)
+# Startup: recovery check, migrations, instance registration, legacy import, scan scheduler.
+httpd = server.serve(0, entrypoint="app.py --browser" if "--browser" in sys.argv else "app.py")
 port = httpd.server_address[1]
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
 url = f"http://127.0.0.1:{port}"

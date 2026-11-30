@@ -588,7 +588,7 @@ $('#threadMsgs').addEventListener('mouseout', e => { const el = e.target.closest
 
 function renderMessage(m, opts = {}) {
   const d = document.createElement('div');
-  d.className = 'msg ' + m.role; d.dataset.line = m.line; d.dataset.role = m.role;
+  d.className = 'msg ' + m.role; d.dataset.line = m.line; d.dataset.role = m.role; d.dataset.uuid = m.uuid || '';
   const ts = m.ts ? new Date(m.ts).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
   const who = m.role === 'user' ? 'You' : m.role === 'tool' ? 'Tool result' : 'Claude';
   const model = m.model && m.model !== '<synthetic>' ? `<span class="model">${esc(m.model)}</span>` : '';
@@ -643,7 +643,7 @@ document.addEventListener('mouseup', e => {
       if (hitNode) offset = hitNode.start + range.startOffset;
       else { const r = document.createRange(); r.selectNodeContents(msgEl); r.setEnd(range.startContainer, range.startOffset); offset = r.toString().length; }
     } catch (e) {}
-    state.pending = { line: +msgEl.dataset.line, role: msgEl.dataset.role, text, offset,
+    state.pending = { line: +msgEl.dataset.line, uuid: msgEl.dataset.uuid || null, role: msgEl.dataset.role, text, offset,
                       path: inThread ? state.threadPath : null, parent: inThread ? state.thread : null };
     fab.style.left = Math.min(rect.left + rect.width / 2 - 60, window.innerWidth - 160) + 'px';
     fab.style.top = (rect.top - 38 < 60 ? rect.bottom + 8 : rect.top - 38) + 'px';
@@ -740,10 +740,10 @@ async function sendContinue() {
 }
 $('#continueBtn').onclick = sendContinue;
 $('#continueText').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendContinue(); });
-$('#continueModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#continueModel').value); } catch (e) {} };
+$('#continueModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#continueModel').value); } catch (e) {} postDefaults({ default_model: $('#continueModel').value || null }); };
 function startFork(p) {
   stopPolling();
-  state.cut = p.line; state.selection = p.text; state.role = p.role; state.offset = p.offset;
+  state.cut = p.line; state.cutUuid = p.uuid; state.selection = p.text; state.role = p.role; state.offset = p.offset;
   state.forkPath = p.path || null; state.forkParent = p.parent || null;
   if (p.path) { document.querySelectorAll('#threadMsgs .msg').forEach(m => { const l = +m.dataset.line; m.classList.toggle('cut', l === p.line); m.classList.toggle('after', l > p.line); }); }
   else markCut(p.line);
@@ -835,10 +835,26 @@ function setSelect(sel, value) {
   sel.value = value;
 }
 try { setSelect($('#model'), localStorage.getItem('forkui.model') || ''); } catch (e) {}
-$('#model').onchange = () => { try { localStorage.setItem('forkui.model', $('#model').value); } catch (e) {} };
+$('#model').onchange = () => { try { localStorage.setItem('forkui.model', $('#model').value); } catch (e) {} postDefaults({ default_model: $('#model').value || null }); };
 try { $('#perm').value = localStorage.getItem('forkui.perm') || ''; } catch (e) {}
-document.querySelectorAll('select.permPick').forEach(sel => sel.addEventListener('change', () => { try { localStorage.setItem('forkui.perm', sel.value); } catch (e) {} }));
-$('#threadModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#threadModel').value); } catch (e) {} };
+document.querySelectorAll('select.permPick').forEach(sel => sel.addEventListener('change', () => { try { localStorage.setItem('forkui.perm', sel.value); } catch (e) {} postDefaults({ default_preset: sel.value || 'settings' }); }));
+$('#threadModel').onchange = () => { try { localStorage.setItem('forkui.model', $('#threadModel').value); } catch (e) {} postDefaults({ default_model: $('#threadModel').value || null }); };
+// Defaults live in the app database (app_setting); the old localStorage values are moved there once.
+function postDefaults(o) { return fetch('/api/settings', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(o) }).catch(() => {}); }
+async function syncDefaults() {
+  try {
+    const s = await (await fetch('/api/settings')).json();
+    if (!s.ui_defaults_migrated) {
+      let m = '', p = '';
+      try { m = localStorage.getItem('forkui.model') || ''; p = localStorage.getItem('forkui.perm') || ''; } catch (e) {}
+      s.default_model = m || null; s.default_preset = p || 'settings';
+      await postDefaults({ default_model: s.default_model, default_preset: s.default_preset, ui_defaults_migrated: true });
+    }
+    setSelect($('#model'), s.default_model || '');
+    $('#perm').value = s.default_preset && s.default_preset !== 'settings' ? s.default_preset : '';
+  } catch (e) {}
+}
+syncDefaults();
 $('#launch').onchange = () => { $('#go').textContent = $('#launch').value === 'inline' ? 'Ask here' : 'Start session'; };
 $('#question').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') $('#go').click(); });
 
@@ -850,7 +866,7 @@ $('#go').onclick = async () => {
   const res = $('#result'); res.style.display = 'block'; res.innerHTML = 'Writing forked transcript…';
   try {
     const r = await fetch('/api/fork', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ path: state.forkPath || state.current.path, line: state.cut, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
+      body: JSON.stringify({ path: state.forkPath || state.current.path, line: state.cut, uuid: state.cutUuid, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     loadSessions();
