@@ -108,6 +108,40 @@ restarts and is part of backups). A parent therefore sits where its most
 recently touched thread would. Hover an item to see its own and its effective
 time; a session used in a terminal moves up after the next scan.
 
+## Explore as tree
+
+**Explore as tree** in the header of an open session (shortcut: **T**, when
+no text box has focus) replaces the main screen with the whole conversation
+family of that session: the root at the top, every fork as a child card,
+forks of forks below, edges from parent to fork. Siblings are ordered left to
+right by last interaction (the same order as the sidebar). The session you came
+from is highlighted (**◉ current**). The layout is d3's tree layout
+(`d3.tree`, vendored in `static/vendor/d3.min.js`, see `static/vendor/VERSIONS`).
+
+- **Navigate:** drag the background to pan, mouse wheel or pinch to zoom,
+  `+`/`−`, **Fit** (key **F**) shows the whole tree (it fits on open),
+  **Current** (key **C**) centres the highlighted card at 100%. Zoomed far out,
+  cards show only their title in large type; click one to zoom in on it.
+- **Cards** show the title, time of the last interaction, the model of the
+  last reply, the message count, for forks the highlighted passage they were
+  forked from and the cut line, a preview of the last message, **● running**
+  while a run is active and **✗ failed** when the last run failed.
+- **Open** shows that session on the main screen and the sidebar at its level
+  (like clicking it in the sidebar; counts as opening it).
+- **Expand** shows the last four messages of the card (a fork's own messages,
+  after the cut) with markdown; **Collapse** hides them again.
+- **Send** opens a composer on the card (model, permissions, paste or drop
+  images, ⌘⏎) that continues that session, exactly like the main composer
+  (root) or the thread follow-up (fork). The card shows running and then the
+  reply; several cards can run at once, a second send on a running card is
+  refused with a message on the card.
+- **Fork from a card:** highlight text in an expanded card, press **Fork from
+  here**, ask: the new fork appears under that card without a reload.
+- The tree polls every 2 s while open: running states, replies, new forks
+  (also ones made elsewhere) and the sibling order update live.
+- **Close** (or **T** / **Esc**) returns to the screen you came from: the same
+  session, scroll position and open thread panel.
+
 ## Threads: answers come back to the UI
 
 Highlight a passage, type a question and press **Ask here**. The app forks the
@@ -164,8 +198,9 @@ write to the same transcript.
 
 Messages are rendered with [marked](https://github.com/markedjs/marked) in
 GFM mode (tables, nested lists, task lists, strikethrough, headings, quotes,
-links) and sanitised with DOMPurify. Both libraries are vendored in
-`static/vendor/` so the app works offline. Fork anchors are matched against
+links) and sanitised with DOMPurify. Both libraries (and d3 for the tree view)
+are vendored in `static/vendor/` (versions in `static/vendor/VERSIONS`) so the
+app works offline. Fork anchors are matched against
 the rendered text, so they survive the markdown transformation.
 
 ## Images

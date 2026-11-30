@@ -73,3 +73,50 @@ demand and replaces the main screen until closed.
 8. Open from a card: main screen shows that session, sidebar at its level.
 9. Keyboard shortcut and README documented; `04-interface.md` documents the
    endpoint; test suite passes; health `ok`.
+
+## Deviations (implementation)
+
+Implemented on `feat/data-model` (endpoint in `docs/data-model/04-interface.md` → `GET /api/tree`;
+user documentation in the README → "Explore as tree"). Where the implementation had to choose:
+
+- **Library and layout.** d3 7.9.0 (full UMD bundle, `static/vendor/d3.min.js`, version and checksum
+  in `static/vendor/VERSIONS`): `d3.tree` (Buchheim/Walker's linear-time Reingold-Tilford) computes
+  the left-to-right placement, with the separation between neighbours set from their actual card
+  widths; `d3.zoom` does pan and zoom; `d3.linkVertical` draws the edges. Vertically, cards are placed
+  in rows by depth, each row as tall as its tallest card (cards grow when expanded or when a
+  composer is open), instead of d3's fixed `depth × nodeSize`; otherwise expanded cards would overlap
+  the row below. The full bundle was chosen over the separate d3-hierarchy / d3-zoom modules because
+  d3-zoom needs six further modules (selection, transition, interpolate, dispatch, drag, ease, timer)
+  as separate UMD files; one file of 280 KB keeps vendoring simple.
+- **What the tree replaces.** The tree covers the main column *and* the thread panel; the sidebar
+  stays visible (it shows the sidebar order changing while you send from cards). Underneath, the
+  previous screen is left untouched, so Close returns to the same session, scroll position and open
+  thread. Close also re-reads the open session, so an exchange sent from its card while the tree was
+  open is shown.
+- **Shortcut.** `T` toggles the tree when no text box has focus; `Esc` also closes it (`Esc` inside a
+  card's text box first only leaves the box). `F` = fit, `C` = centre the current session, `+`/`-` zoom.
+- **50 nodes.** All cards are always rendered; collapsed cards are 270 px wide with the title clamped to
+  two lines, the selection to two, the preview to three (the API truncates both to 280 characters).
+  Zoomed out below 45 % a card shows only its title in large type, and clicking it zooms in on it.
+  Fit on open may therefore show a wide family very small (a 47-node family with 30 leaves fits at
+  about 13 %); Current / click-to-zoom are the way in.
+- **Expand** shows the last 4 messages of the node as the thread panel would: for a fork only its own
+  messages after the cut (a fork created with "just create" shows "no messages of its own yet"),
+  for a root the end of its transcript. Existing fork anchors inside them are marked; clicking a mark
+  centres that fork's card.
+- **Views.** Only **Open** records a view (`main`), like opening from the sidebar. Expanding a card or
+  sending from it does not record a view; a send counts as an interaction through its run anyway.
+- **Send** uses `POST /api/continue {id}` for a root and `POST /api/thread/ask {id}` for a fork (the
+  two existing composers). The card's Send button stays enabled while its run is active, so a second
+  send reaches the server and the 409 is shown on the card ("A run is already active on this session
+  (409): …"). Sending auto-expands the card so the question and then the reply appear in full; the
+  preview line updates as well.
+- **Fork from a card** answers inline only (the card's fork form has no Warp / Terminal / "just create"
+  choice; those remain in the thread panel). The new card is outlined in magenta for a few seconds.
+- **Live updates** poll `GET /api/tree` every 2 s while the tree is open (the endpoint tails the
+  transcripts of running nodes first). Cards whose data changed are re-filled in place, so open
+  composers, drafts and expanded cards survive a poll; new forks made elsewhere appear too.
+- **API extras.** Besides the specified fields, each node has `depth`, `children` (ids in display
+  order), `own_message_count`, `last_message_role`, `last_message_at` and `last_run_failed` (the error
+  marker: latest run `failed`/`lost`/`killed`/`launch_failed` and none active). The response has
+  `root_id`, `id` (the id asked for) and `nodes` (depth-first, root first).

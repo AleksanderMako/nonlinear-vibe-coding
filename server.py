@@ -111,6 +111,18 @@ class Handler(SimpleHTTPRequestHandler):
                     raise actions.NotFound("unknown fork")
                 _tail(conn, sid)
                 return self.send_json(repo.thread_view(conn, sid))
+            if u.path == "/api/tree":
+                sid = q.get("id", [""])[0]
+                if not sid:
+                    raise actions.BadRequest("id is required")
+                if not paths.UUID_RE.match(sid):
+                    raise actions.NotFound("unknown session")
+                fam = repo.tree(conn, sid)
+                running = [n["id"] for n in fam["nodes"] if n["running"]]
+                if running:  # live tail of the running nodes, like /api/session and /api/thread
+                    cc_ingest.tail_sessions(conn, running)
+                    fam = repo.tree(conn, sid)
+                return self.send_json(fam)
             if u.path == "/api/file":
                 path = q.get("path", [""])[0]
                 if not paths.is_servable_image(path):

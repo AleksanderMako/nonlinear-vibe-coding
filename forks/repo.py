@@ -410,3 +410,112 @@ def attachment(conn, sha256):
 def directories(conn):
     return [r[0] for r in conn.execute("SELECT DISTINCT d.path FROM session s JOIN directory d ON d.directory_id = s.launch_directory_id")
             if r[0] and os.path.isdir(r[0])]
+
+
+# ------------------------------------------------------------------ tree view (docs/features/tree-view.md)
+PREVIEW_MAX = 280
+SELECTION_MAX = 280
+FAILED_RUN = ("failed", "lost", "killed", "launch_failed")
+
+
+def _strip_fork_preamble(text):
+    """A thread's first prompt quotes the passage (runner.py); keep only the question after the quote."""
+    if not text.startswith("I'm picking this conversation up"):
+        return text
+    lines = text.split("\n")
+    i = len(lines) - 1
+    while i > 0 and not lines[i].startswith("> "):
+        i -= 1
+    return "\n".join(lines[i + 1:]).strip() or text
+
+
+def _cap(text, limit):
+    text = re.sub(r"\s+", " ", text or "").strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def family_root(conn, session_id):
+    """The root of the fork family a session belongs to (itself for a root)."""
+    if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", session_id):
+        raise NotFound("unknown session")
+    return db.one(conn, "SELECT root_session_id FROM v_fork_lineage WHERE session_id = ?", session_id) or session_id
+
+
+def tree(conn, session_id):
+    """The whole fork family of a session: root id and one node per session, depth-first from the
+    root, siblings ordered by effective_last_interacted_at descending (ties: last message, id).
+
+    Reuses the same views as the session list: v_session_list (title, counts, running),
+    v_session_effective (ordering), v_session_activity (run state), fork/anchor (cut, selection).
+    """
+    root = family_root(conn, session_id)
+    ids = [r[0] for r in conn.execute("""
+        WITH RECURSIVE fam(session_id) AS (
+            SELECT ?
+            UNION
+            SELECT f.session_id FROM fork f JOIN fam ON f.parent_session_id = fam.session_id)
+        SELECT session_id FROM fam""", (root,))]
+    marks = ",".join("?" * len(ids))
+    rows = {r["session_id"]: r for r in conn.execute(f"""
+        SELECT l.session_id, l.title, l.message_count, l.own_message_count, l.last_activity_at, l.running,
+               l.depth, f.parent_session_id, f.cut_seq, a.selection_text, act.last_run_status,
+               x.last_interacted_at, x.effective_last_interacted_at, t.first_prompt
+        FROM v_session_list l
+        LEFT JOIN fork f ON f.session_id = l.session_id
+        LEFT JOIN anchor a ON a.anchor_id = f.anchor_id
+        LEFT JOIN v_session_activity act ON act.session_id = l.session_id
+        LEFT JOIN v_session_effective x ON x.session_id = l.session_id
+        LEFT JOIN v_session_title t ON t.session_id = l.session_id
+        WHERE l.session_id IN ({marks})""", ids)}
+    nodes = {}
+    for sid in ids:
+        r = rows.get(sid)
+        if r is None:
+            continue
+        model = db.one(conn, """SELECT m.model FROM v_message m WHERE m.session_id = ? AND m.role = 'assistant'
+                                  AND m.model IS NOT NULL AND m.model <> '<synthetic>' ORDER BY m.seq DESC LIMIT 1""", sid)
+        preview, preview_role = None, None
+        for p in conn.execute("""SELECT m.role, b.text FROM v_main_entry m
+                                 JOIN content_block b ON b.entry_id = m.entry_id AND b.parent_block_id IS NULL
+                                      AND b.block_type = 'text'
+                                 LEFT JOIN cc_entry ce ON ce.entry_id = m.entry_id
+                                 WHERE m.session_id = ? AND m.role IN ('human', 'assistant')
+                                   AND coalesce(ce.is_sidechain, 0) = 0 AND coalesce(ce.is_meta, 0) = 0
+                                 ORDER BY m.seq DESC, b.position DESC LIMIT 12""", (sid,)):
+            text = present.IMAGE_MARKER_RE.sub("[image]", present.clean_text(p["text"]))
+            if text.strip():
+                preview = _cap(_strip_fork_preamble(text), PREVIEW_MAX)
+                preview_role = "user" if p["role"] == "human" else "assistant"
+                break
+        status = r["last_run_status"]
+        nodes[sid] = {
+            "id": sid, "parent_id": r["parent_session_id"],
+            "title": present.short_title(r["title"] or r["first_prompt"]) or sid[:8],
+            "last_interacted_at": _epoch(r["last_interacted_at"]),
+            "effective_last_interacted_at": _epoch(r["effective_last_interacted_at"]),
+            "last_model": model,
+            "selection": _cap(r["selection_text"], SELECTION_MAX) if r["parent_session_id"] else None,
+            "last_message_preview": preview, "last_message_role": preview_role,
+            "message_count": r["message_count"] or 0, "own_message_count": r["own_message_count"] or 0,
+            "running": bool(r["running"]), "last_run_status": status,
+            "last_run_failed": bool(status in FAILED_RUN and not r["running"]),
+            "cut_line": r["cut_seq"], "depth": r["depth"] or 0,
+            "last_message_at": _epoch(r["last_activity_at"]),
+        }
+    kids = {}
+    for n in nodes.values():
+        if n["parent_id"] in nodes:
+            kids.setdefault(n["parent_id"], []).append(n)
+    key = lambda n: (n["effective_last_interacted_at"] is not None, n["effective_last_interacted_at"] or 0,
+                     n["last_message_at"] or 0, n["id"])
+    out = []
+
+    def walk(n):
+        children = sorted(kids.get(n["id"], []), key=key, reverse=True)
+        n["children"] = [c["id"] for c in children]
+        out.append(n)
+        for c in children:
+            walk(c)
+    if root in nodes:
+        walk(nodes[root])
+    return {"root_id": root, "id": session_id, "nodes": out}
