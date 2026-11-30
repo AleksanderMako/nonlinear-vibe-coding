@@ -207,6 +207,9 @@ def test_http_sort_order_and_view(env, monkeypatch):
         assert st == 200 and all("last_interacted_at" in s and "effective_last_interacted_at" in s for s in sessions)
         check_invariants(sessions)
         assert call("/api/view", {"id": B, "kind": "bogus"})[0] == 400
+        assert call("/api/view", {"kind": "main"})[0] == 400          # id missing: bad input, not 404
+        assert call("/api/view", {"id": B, "kind": ""})[0] == 400      # empty / null kind is not "main"
+        assert call("/api/view", {"id": B, "kind": None})[0] == 400
         assert call("/api/view", {"id": "99999999-9999-4999-8999-999999999999", "kind": "main"})[0] == 404
         st, v = call("/api/view", {"id": B, "kind": "thread"})
         assert st == 200 and v["ok"] and v["kind"] == "thread" and v["last_view_at"] == v["viewed_at"]

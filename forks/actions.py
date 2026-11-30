@@ -320,8 +320,10 @@ def record_view(conn, body, instance_id=None):
     the fork lineage, every ancestor's effective_last_interacted_at.
     """
     from . import repo
-    sid = body.get("id") or body.get("session_id") or ""
-    kind = body.get("kind") or "main"
+    sid = body.get("id") or body.get("session_id")
+    if not sid:
+        raise BadRequest("id is required")
+    kind = body["kind"] if "kind" in body else "main"  # absent = main; "" / null are bad input
     if kind not in VIEW_KINDS:
         raise BadRequest("kind must be 'main' or 'thread'")
     if not isinstance(sid, str) or not paths.UUID_RE.match(sid) or \

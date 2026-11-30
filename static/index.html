@@ -56,10 +56,11 @@
 
   /* transcript */
   .main { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
-  .main header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: rgba(11,14,23,.85); backdrop-filter: blur(6px); display: flex; align-items: center; gap: 12px; }
-  .main header .t { font-weight: 700; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 17px; letter-spacing: .02em; }
+  .main header { padding: 12px 20px; border-bottom: 1px solid var(--border); background: rgba(11,14,23,.85); backdrop-filter: blur(6px); display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; }
+  .main header .t { font-weight: 700; flex: 1 1 40%; min-width: 80px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 17px; letter-spacing: .02em; }
   .main header .t::before { content: "// "; color: var(--magenta); }
-  .main header .m { color: var(--muted); font-size: 11px; white-space: nowrap; font-family: "Share Tech Mono", monospace; }
+  /* the path line truncates inside its pane (a long cwd must never cover the thread panel) */
+  .main header .m { color: var(--muted); font-size: 11px; white-space: nowrap; font-family: "Share Tech Mono", monospace; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .transcript { overflow-y: auto; flex: 1; padding: 20px 28px 120px; scroll-behavior: smooth; }
   .empty { color: var(--muted); text-align: center; margin-top: 30vh; font-family: "Share Tech Mono", monospace; font-size: 13px; }
   .msg { max-width: 900px; margin: 0 auto 14px; padding: 12px 16px; border: 1px solid var(--border); position: relative; clip-path: var(--cut); background: var(--panel); }
@@ -487,7 +488,7 @@ function renderList() {
     d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}</div>`;
+      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}</div>`;
     d.onclick = () => { state.navParent = s.id; if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -521,7 +522,8 @@ async function openSession(s) {
 
 function renderTranscript(data) {
   if (data.meta.title) $('#title').textContent = data.meta.title;
-  $('#meta').textContent = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
+  const metaText = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
+  $('#meta').textContent = metaText; $('#meta').title = metaText;
   state.forks = data.forks || [];
   const t = $('#transcript'); t.innerHTML = '';
   const inheritedCount = data.messages.filter(m => m.inherited).length;
