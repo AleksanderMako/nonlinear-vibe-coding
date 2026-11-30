@@ -469,8 +469,9 @@ function updateJump() {
   $('#jumpTop').classList.toggle('show', t.scrollTop > 400);
 }
 $('#transcript').addEventListener('scroll', updateJump, { passive: true });
-$('#jumpBottom').onclick = () => { const t = $('#transcript'); t.scrollTop = t.scrollHeight; };
-$('#jumpTop').onclick = () => { $('#transcript').scrollTop = 0; };
+function jumpTo(top) { const t = $('#transcript'); t.style.scrollBehavior = 'auto'; t.scrollTop = top ? 0 : t.scrollHeight; t.style.scrollBehavior = ''; updateJump(); }
+$('#jumpBottom').onclick = () => jumpTo(false);
+$('#jumpTop').onclick = () => jumpTo(true);
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
   if (e.key === 'End') $('#jumpBottom').click();

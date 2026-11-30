@@ -86,12 +86,37 @@ def _config_prefix():
     return "" if config.claude_dir_is_default() else f"CLAUDE_CONFIG_DIR={runner.sh_quote(config.claude_dir())} "
 
 
+SETTINGS_PRECEDENCE = ("managed", "project_local", "project", "user_local", "user")
+
+
+def settings_model(conn, cwd):
+    """The model Claude Code's settings select for a directory (ANTHROPIC_MODEL, then settings files
+    by precedence: managed > project local > project > user local > user), or None."""
+    env = os.environ.get("ANTHROPIC_MODEL")
+    if env and runner.MODEL_RE.match(env):
+        return env
+    rows = conn.execute("""SELECT sf.scope, sf.default_model FROM cc_settings_file sf
+                           JOIN source_file f ON f.file_id = sf.file_id AND f.status = 'ok'
+                           LEFT JOIN directory d ON d.directory_id = sf.directory_id
+                           WHERE sf.default_model IS NOT NULL AND (sf.directory_id IS NULL OR d.path = ?)""",
+                        (cwd,)).fetchall()
+    by_scope = {r["scope"]: r["default_model"] for r in rows}
+    for scope in SETTINGS_PRECEDENCE:
+        m = by_scope.get(scope)
+        if m and runner.MODEL_RE.match(m):
+            return m
+    return None
+
+
 def _launch(conn, mgr, *, sid, prompt_id, target, mode, model, preset, cwd, prompt, image_blocks, transcript_path):
     """Insert the run for an inline or terminal launch (inside the transaction); returns a post-commit callable."""
     if target == "none":
         return lambda: {"launched": None}
     if target == "inline":
-        argv, sfmt, payload = runner.build_argv(mode, sid, prompt, model, runs.preset_argv(conn, preset), image_blocks)
+        # "Default (your settings)": claude --resume without --model keeps the session's last model,
+        # so the settings model is passed explicitly; model_requested stays NULL (= default).
+        argv, sfmt, payload = runner.build_argv(mode, sid, prompt, model or settings_model(conn, cwd),
+                                                runs.preset_argv(conn, preset), image_blocks)
         shas = _store_images(conn, prompt_id, image_blocks) if image_blocks else []
         try:
             run_id = runs.insert_run(conn, session_id=sid, prompt_id=prompt_id, target="inline", mode=mode, model=model,
@@ -198,7 +223,7 @@ def fork(conn, mgr, body):
                 pass
             raise
     res = post()
-    command = res.get("command") or (f"{_config_prefix()}cd {runner.sh_quote(cwd)} && claude --resume {new_id}")
+    command = res.get("command") or f"cd {runner.sh_quote(cwd)} && {_config_prefix()}claude --resume {new_id}"
     return {"id": new_id, "path": copy["path"], "command": command, "cwd": cwd, "prompt": prompt,
             "launched": res.get("launched"), "run_id": res.get("run_id")}
 

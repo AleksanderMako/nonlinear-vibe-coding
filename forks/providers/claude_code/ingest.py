@@ -23,7 +23,8 @@ from ...ingest import files
 from . import paths
 
 PROVIDER = "claude_code"
-REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+# An unclosed tag (a model echoing one) is stripped to the end of the text.
+REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
 MARKER_RE = re.compile(r"\[Image(?: #(\d+))?: source: ([^\]]+?\.(?:png|jpe?g|gif|webp))\]", re.I)
 COMMAND_RE = re.compile(r"\s*<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr)>")
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
@@ -118,6 +119,16 @@ def redact(obj):
     if isinstance(obj, list):
         return [redact(v) for v in obj]
     return obj
+
+
+def command_prompt(text):
+    """'<command-name>/review</command-name><command-args>PR 42</command-args>' -> '/review PR 42'."""
+    m = re.search(r"<command-name>(.*?)</command-name>", text or "", re.S)
+    if not m:
+        return None
+    a = re.search(r"<command-args>(.*?)</command-args>", text, re.S)
+    out = (m.group(1).strip() + (" " + a.group(1).strip() if a and a.group(1).strip() else "")).strip()
+    return out or None
 
 
 def classify(o, blocks, thread_key):
@@ -688,8 +699,12 @@ class Ingester:
                 kind = "thinking"
             if self.index_tool_output and text and (btype == "tool_result" or (bt == "text" and parent is not None)):
                 kind = "tool_output"
-            if kind:
+            if bt == "text" and parent is None and role == "command":
+                kind = "prompt"  # a slash command with its arguments is the session's prompt when nothing was typed
+                body = command_prompt(clean_text(text))
+            elif kind:
                 body = clean_text(text)
+            if kind:
                 if body:
                     c.execute("INSERT INTO search_doc (block_id, kind, body) VALUES (?, ?, ?)", (bid, kind, body))
             if btype == "tool_result" and isinstance(b.get("content"), list):
@@ -983,6 +998,47 @@ class Ingester:
                           (repo_id, info["toplevel"] if info else None, info["is_worktree"] if info else None, int(exists),
                            db.now_iso(), r["directory_id"]))
 
+    def maintain_search_docs(self):
+        """Bring rows ingested by older code in line with the current indexing rules.
+
+        - texts indexed before unclosed <system-reminder> tags were stripped are re-cleaned;
+        - slash-command prompts ingested before commands were indexed get their search_doc;
+        - tool output follows app_setting.index_tool_output: enabling it indexes the tool
+          output already ingested (backfill), disabling it removes those rows.
+        """
+        c = self.conn
+        stats = {"recleaned": 0, "commands": 0, "tool_output_added": 0, "tool_output_removed": 0}
+        with db.write(c):
+            for r in c.execute("SELECT block_id, body FROM search_doc WHERE body LIKE '%<system-reminder>%'").fetchall():
+                body = clean_text(r["body"])
+                if body:
+                    c.execute("UPDATE search_doc SET body = ? WHERE block_id = ?", (body, r["block_id"]))
+                else:
+                    c.execute("DELETE FROM search_doc WHERE block_id = ?", (r["block_id"],))
+                stats["recleaned"] += 1
+            for r in c.execute("""SELECT b.block_id, b.text FROM content_block b JOIN entry e ON e.entry_id = b.entry_id
+                                  WHERE e.role = 'command' AND b.block_type = 'text' AND b.parent_block_id IS NULL
+                                    AND b.text LIKE '%<command-name>%'
+                                    AND NOT EXISTS (SELECT 1 FROM search_doc d WHERE d.block_id = b.block_id)""").fetchall():
+                body = command_prompt(clean_text(r["text"]))
+                if body:
+                    c.execute("INSERT INTO search_doc (block_id, kind, body) VALUES (?, 'prompt', ?)", (r["block_id"], body))
+                    stats["commands"] += 1
+            if db.get_setting(c, "index_tool_output", False):
+                for r in c.execute("""SELECT b.block_id, b.text FROM content_block b
+                                      LEFT JOIN content_block p ON p.block_id = b.parent_block_id
+                                      WHERE b.text IS NOT NULL AND b.text <> ''
+                                        AND (b.block_type = 'tool_result'
+                                             OR (b.block_type = 'text' AND p.block_type = 'tool_result'))
+                                        AND NOT EXISTS (SELECT 1 FROM search_doc d WHERE d.block_id = b.block_id)""").fetchall():
+                    body = clean_text(r["text"])
+                    if body:
+                        c.execute("INSERT INTO search_doc (block_id, kind, body) VALUES (?, 'tool_output', ?)", (r["block_id"], body))
+                        stats["tool_output_added"] += 1
+            else:
+                stats["tool_output_removed"] = c.execute("DELETE FROM search_doc WHERE kind = 'tool_output'").rowcount
+        return stats
+
     def full_scan(self):
         t0 = time.time()
         for pdir in self.discover_projects():
@@ -990,6 +1046,7 @@ class Ingester:
         self.scan_global_files()
         self.mark_missing()
         self.derived_pass()
+        self.stats["search_maintenance"] = self.maintain_search_docs()
         self.stats["seconds"] = round(time.time() - t0, 2)
         return self.stats
 

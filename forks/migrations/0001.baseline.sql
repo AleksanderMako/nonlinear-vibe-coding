@@ -1,5 +1,5 @@
 -- Migration 0001: baseline schema = docs/data-model/03-schema.sql with the PRAGMA
--- lines and BEGIN/COMMIT removed (yoyo wraps each migration in a transaction;
+-- lines (except user_version) and BEGIN/COMMIT removed (yoyo wraps each migration in a transaction;
 -- forks.db.connect() sets the per-connection PRAGMAs, forks.migrate sets
 -- auto_vacuum and journal_mode on the empty file before this runs).
 -- =============================================================================
@@ -1232,3 +1232,5 @@ INSERT INTO app_setting (key, value_json) VALUES
     ('default_provider',  '"claude_code"'),
     ('default_model',     'null'),
     ('default_preset',    '"settings"');
+
+PRAGMA user_version = 1;

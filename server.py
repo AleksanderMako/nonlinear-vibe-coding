@@ -182,7 +182,10 @@ class Handler(SimpleHTTPRequestHandler):
                     raise actions.BadRequest("unknown setting: " + ", ".join(sorted(unknown)))
                 for k, v in body.items():
                     db.set_setting(conn, k, v)
-                return self.send_json({"ok": True})
+                out = {"ok": True}
+                if "index_tool_output" in body:  # backfill (or remove) tool output already ingested
+                    out["search_maintenance"] = cc_ingest.Ingester(conn).maintain_search_docs()
+                return self.send_json(out)
         return self.send_json({"error": "not found"}, 404)
 
 

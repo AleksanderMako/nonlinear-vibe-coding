@@ -7,7 +7,8 @@ from urllib.parse import quote as urlquote
 from .providers.claude_code import paths
 
 TAG_RE = re.compile(r"<[^>]*>|<[^>]*$")
-REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+# An unclosed tag (a model echoing one) is stripped to the end of the text.
+REMINDER_RE = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)
 IMAGE_MARKER_RE = re.compile(r"\[Image(?: #\d+)?: source: ([^\]]+?\.(?:png|jpe?g|gif|webp))\]", re.I)
 TOOL_TEXT_MAX = 600
 THINKING_MAX = 600
@@ -15,6 +16,15 @@ THINKING_MAX = 600
 
 def clean_title(t):
     return re.sub(r"\s+", " ", TAG_RE.sub(" ", t or "")).strip()
+
+
+TITLE_MAX = 160
+
+
+def short_title(t, limit=TITLE_MAX):
+    """Clean and cap a title for the sidebar (first prompts can be pages long)."""
+    t = clean_title(t)
+    return t if len(t) <= limit else t[:limit - 1].rstrip() + "…"
 
 
 def project_label(cwd, fallback=""):

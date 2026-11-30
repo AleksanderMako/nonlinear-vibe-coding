@@ -81,14 +81,14 @@ def list_sessions(conn):
     for r in rows:
         fork = forks.get(r["session_id"])
         depth = r["depth"] or 0
-        title = present.clean_title(r["title"])
+        title = present.short_title(r["title"])
         if r["origin"] == "fork":
-            title = "↳ " * depth + present.clean_title(title)
+            title = "↳ " * depth + title
         mtime = _epoch(r["last_activity_at"]) or ((r["mtime_ns"] or 0) / 1e9)
         out.append({
             "id": r["session_id"], "path": r["path"] or cc_ingest.session_file_path(conn, r["session_id"]),
             "project": present.project_label(r["cwd"]), "cwd": r["cwd"], "title": title,
-            "titleSource": r["title_source"], "firstPrompt": present.clean_title(first.get(r["session_id"])),
+            "titleSource": r["title_source"], "firstPrompt": present.short_title(first.get(r["session_id"]), 300),
             "mtime": mtime, "size": r["size_bytes"], "messageCount": r["message_count"],
             "ownMessageCount": r["own_message_count"], "fork": fork, "depth": depth,
             "rootSessionId": r["root_session_id"], "origin": r["origin"],
@@ -172,7 +172,7 @@ def session_meta(conn, session_id):
     if r is None:
         return {"cwd": None, "sessionId": session_id, "gitBranch": None, "title": None}
     return {"cwd": r["cwd"], "sessionId": session_id, "gitBranch": r["branch"],
-            "title": present.clean_title(r["title"]) or None}
+            "title": present.short_title(r["title"]) or None}
 
 
 # ------------------------------------------------------------------ Q7 running state
@@ -250,7 +250,7 @@ def thread_view(conn, session_id):
              "path": cc_ingest.session_file_path(conn, session_id), "cwd": m["cwd"], "model": None, "perm": ""}
     msgs = messages(conn, session_id, own_only=bool(f.get("source")))
     data = {"fork": f, "messages": msgs, "forks": chips(conn, session_id),
-            "crumbs": [{"id": c["session_id"], "title": present.clean_title(c["title"])} for c in breadcrumbs(conn, session_id)]}
+            "crumbs": [{"id": c["session_id"], "title": present.short_title(c["title"])} for c in breadcrumbs(conn, session_id)]}
     data.update(activity(conn, session_id))
     return data
 
@@ -266,9 +266,31 @@ def costs(conn, session_id):
                      (session_id,)).fetchone()
     cum = r["cumulative_cost_usd"] if r else None
     inh = r["inherited_cost_usd"] if r else 0
-    runs = db.one(conn, "SELECT sum(result_cost_usd) FROM run WHERE session_id = ?", session_id)
     return {"session_id": session_id, "by_model": by_model, "cumulative_cost_usd": cum, "inherited_cost_usd": inh,
-            "own_cost_usd": (cum - inh) if cum is not None else None, "app_runs_cost_usd": runs}
+            "own_cost_usd": (cum - inh) if cum is not None else None, "app_runs_cost_usd": app_runs_cost(conn, session_id)}
+
+
+def app_runs_cost(conn, session_id):
+    """What the app's runs added. Claude Code reports the session's *cumulative* cost on --resume
+    (result.total_cost_usd), so each run contributes its increase over the previous figure; the
+    first run is measured against the last cost-state line before it in the transcript. A figure
+    lower than the previous one means the CLI started counting afresh and is taken whole."""
+    runs = conn.execute("""SELECT result_cost_usd, transcript_start_offset FROM run
+                           WHERE session_id = ? AND result_cost_usd IS NOT NULL ORDER BY started_at, run_id""",
+                        (session_id,)).fetchall()
+    if not runs:
+        return None
+    prev = db.one(conn, """SELECT c.total_cost_usd FROM cost_snapshot c
+                           JOIN session s ON s.session_id = c.session_id AND s.file_id = c.file_id
+                           JOIN transcript_line l ON l.file_id = c.file_id AND l.line_no = c.seq
+                           WHERE c.session_id = ? AND l.byte_offset < ? ORDER BY c.seq DESC LIMIT 1""",
+                  session_id, runs[0]["transcript_start_offset"] or 0) or 0.0
+    total = 0.0
+    for r in runs:
+        cost = r["result_cost_usd"]
+        total += cost - prev if cost >= prev else cost
+        prev = cost
+    return total
 
 
 # ------------------------------------------------------------------ Q9 search
