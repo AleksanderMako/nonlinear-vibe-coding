@@ -25,6 +25,7 @@ else:
             res = window.create_file_dialog(webview.FOLDER_DIALOG, directory=os.path.expanduser(start))
             return res[0] if res else None
 
+    # text_select: pywebview disables text selection by default, which would break highlight-to-fork.
     window = webview.create_window("Claude Session Forks", url, width=1480, height=940,
-                                   min_size=(1000, 600), js_api=Api())
+                                   min_size=(1000, 600), js_api=Api(), text_select=True)
     webview.start()
