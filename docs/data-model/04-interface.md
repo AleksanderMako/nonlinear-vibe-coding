@@ -20,8 +20,9 @@ All paths below are relative to the repo, `/Users/aleksandermako/Desktop/nonline
 
 - `run.sh` creates `.venv` and installs `requirements.txt` if needed. Manual install:
   `.venv/bin/python -m pip install -r requirements-dev.txt` (adds pytest, datasette).
-- `server.py` prints `http://127.0.0.1:<port>` once it is listening. Stop it with
-  Ctrl-C or `kill <pid>` (SIGTERM): a clean stop marks its instance as stopped.
+- `server.py` and `app.py --browser` print `http://127.0.0.1:<port>` once listening.
+  Stop them with Ctrl-C or `kill <pid>` (SIGTERM): a clean stop marks the instance as
+  stopped (`app_instance.stopped_at`).
 - Startup order: recovery check → migrations → instance registration → one-time
   legacy import → HTTP server up → background scan of the Claude Code data (about
   30 s on this machine the first time, < 1 s afterwards) → backup if the last one is
@@ -51,6 +52,7 @@ the real legacy threads are imported into the fixture database.
 | `$CLAUDE_FORKS_HOME/export/app-YYYYMMDD.json` | daily JSON export of the app's own rows, 7 kept |
 | `$CLAUDE_FORKS_HOME/runs/<run-uuid>.out` / `.err` / `.prompt.txt` | stdout (stream-json), stderr, terminal prompt of each run |
 | `$CLAUDE_FORKS_HOME/forks.db.corrupt-<ts>` | a damaged database moved aside by recovery |
+| `$CLAUDE_FORKS_HOME/forks.db.rebuild` | transient: a database being rebuilt by recovery, renamed to `forks.db` when complete |
 | `<legacy dir>/forks.json.migrated` | `forks.json` renamed after the one-time import (`prompts/` is left as is) |
 | `~/.claude/projects/<enc>/<new-id>.jsonl` | the forked transcript copy (as before); everything else under `~/.claude` is written only by `claude` itself |
 | `~/.warp/launch_configurations/claude-fork-<id8>.yaml` | Warp launch (as before) |
@@ -70,6 +72,14 @@ Permission presets (`perm`): `""` or `"settings"` (your settings), `"auto"`,
 (`haiku`, `sonnet`, `opus`, `fable`) or a full id. Images: `[{"media_type":
 "image/png|image/jpeg|image/gif|image/webp", "data": "<base64, ≤ 8 MB>"}]`, inline
 answers only.
+
+**Default model.** With an empty `model` ("Default (your settings)") an inline run is
+given `--model <the model your Claude Code settings select>` explicitly: `ANTHROPIC_MODEL`,
+else the `model` of the settings files by precedence (managed > `<cwd>/.claude/settings.local.json`
+> `<cwd>/.claude/settings.json` > `~/.claude/settings.local.json` > `~/.claude/settings.json`).
+Reason: `claude --resume` without `--model` keeps the model the session last used. When no
+settings file names a model, no `--model` is passed. `run.model_requested` stays `null`
+(= default); `argv` shows the model passed. Terminal launches pass no model.
 
 ### Shared shapes
 
@@ -102,14 +112,14 @@ transcript, null if that message no longer exists>, "anchorLine": <line when anc
 
 | Endpoint | Response |
 |---|---|
-| `GET /api/sessions` | `[Session]` newest first. Session: `{"id","path","project","cwd","title","titleSource": "custom|fork_question|ai|provider_summary|first_prompt","firstPrompt","mtime": <epoch s of last main-thread message>,"size","messageCount","ownMessageCount","fork": ForkInfo|null,"depth": 0..n,"rootSessionId","origin": "external|fork|app_new","transcriptStatus": "ok|missing|error|pending","running","openInCli"}`. Only sessions with a title (or first prompt) and at least one message. Fork titles are prefixed with `↳ ` per depth level. A response (several transcript lines) counts as one message; `ownMessageCount` excludes a fork's copied prefix. |
+| `GET /api/sessions` | `[Session]` newest first. Session: `{"id","path","project","cwd","title","titleSource": "custom|fork_question|ai|provider_summary|first_prompt","firstPrompt","mtime": <epoch s of last main-thread message>,"size","messageCount","ownMessageCount","fork": ForkInfo|null,"depth": 0..n,"rootSessionId","origin": "external|fork|app_new","transcriptStatus": "ok|missing|error|pending","running","openInCli"}`. Only sessions with a title (or first prompt) and at least one message. Titles are capped at 160 characters (ending in `…`), `firstPrompt` at 300. A session whose prompts are only slash commands is titled by its first command and arguments (e.g. `/review PR 42`, `titleSource: "first_prompt"`). Fork titles are prefixed with `↳ ` per depth level. A response (several transcript lines) counts as one message; `ownMessageCount` excludes a fork's copied prefix. |
 | `GET /api/session?path=<transcript path>` or `?id=<session id>` | `{"id","path","meta": {"cwd","sessionId","gitBranch","title"},"messages": [Message],"running","error": "<text>|null","openInCli","lastRunStatus","transcriptStatus","forks": [Chip]}`. New lines of the transcript are ingested before answering. 400 for a path outside the Claude projects dir, 404 for an unknown id. |
 | `GET /api/thread?id=<session id>` | `{"fork": ForkInfo,"messages": [Message] (for a fork: only the messages after the cut),"forks": [Chip] (threads anchored inside this thread),"crumbs": [{"id","title"}] root first,"running","error","openInCli","lastRunStatus"}`. 404 `{"error":"unknown fork"}`. |
 | `GET /api/file?path=<image path>` | image bytes; only images under the Claude scratch dirs (`/private/tmp/claude-<uid>`) or the Claude dir; 404 otherwise |
 | `GET /api/attachment/<sha256>` | the stored bytes with their media type (images pasted in the app or found in transcripts); 404 if unknown |
-| `GET /api/search?q=<words>&limit=50` | `[{"session_id","uuid","line","role","ts","kind": "prompt|reply|thinking|tool_output","snippet": "…[hit]…","title"}]`, best first; each message once (not once per fork copy, subagents excluded). Words are matched as quoted tokens; a trailing `*` makes a prefix search. |
+| `GET /api/search?q=<words>&limit=50` | `[{"session_id","uuid","line","role","ts","kind": "prompt|reply|thinking|tool_output","snippet": "…[hit]…","title"}]`, best first; each message once (not once per fork copy, subagents excluded). Words are matched as quoted tokens; a trailing `*` makes a prefix search. Indexed: typed prompts, slash commands with their arguments, replies, thinking; tool output only while the setting `index_tool_output` is true. `<system-reminder>` text is never indexed or shown (an unclosed tag hides the rest of that text). |
 | `GET /api/health[?full=1]` | `{"ok": bool,"db_path","integrity": "ok","integrity_mode": "quick_check|integrity_check","journal_mode": "wal","foreign_key_violations": 0,"fts": {"search_fts": "ok","history_fts": "ok"},"dangling_parents","branch_points","duplicate_entries","orphan_anchors": [{"anchor_id","session_id","entry_native_id","seq","selection"}],"orphan_forks": [{"session_id","parent_session_id","cut_native_id","cut_seq","created_by"}],"files": {"ok": n, "missing": n, ...},"file_errors","counts": {...},"runs": {"<status>": n},"instances": [{"instance_id","pid","entrypoint","port","started_at","heartbeat_at","alive"}],"last_scan","last_backup","legacy_import","recovery","migrations","instance_id","scheduler_error","startup"}`. `ok` = integrity ok, no FK violations, both FTS checks ok, no duplicate entries. |
-| `GET /api/costs?id=<session id>` | `{"session_id","by_model": [{"model","responses","input_tokens","output_tokens","cache_write_tokens","cache_read_tokens","list_cost_usd"}],"cumulative_cost_usd","inherited_cost_usd","own_cost_usd","app_runs_cost_usd"}` |
+| `GET /api/costs?id=<session id>` | `{"session_id","by_model": [{"model","responses","input_tokens","output_tokens","cache_write_tokens","cache_read_tokens","list_cost_usd"}],"cumulative_cost_usd","inherited_cost_usd","own_cost_usd","app_runs_cost_usd"}`. `app_runs_cost_usd` = what the app's runs added: Claude Code reports a session's cumulative cost on `--resume`, so each run counts its increase over the previous run's figure (the first run over the last `cost-state` line before it in the transcript; a lower figure counts whole). `null` when no run reported a cost. |
 | `GET /api/runs?session_id=<id>` or `?run_id=<n>` | `[Run]` newest first: every column of the `run` table (`run_id, run_uuid, status, mode, launch_target, model_requested, permission_preset, executable, shell_command, stdin_format, stdin_payload, output_format, owner_instance_id, pid, started_at, ended_at, exit_code, signal, stdout, stderr, stdout_path, stderr_path, transcript_start_offset, transcript_end_offset, reported_native_session_id, reported_model, reported_cli_version, result_status, result_is_error, result_cost_usd, result_duration_ms, result_duration_api_ms, result_num_turns, ...`) plus `"argv": [...]` and `"entries": [{"entry_id","native_id","role","timestamp"}]` (the transcript entries the run produced). |
 | `GET /api/settings` | `{"<key>": <value>}` (e.g. `default_model`, `default_preset`, `legacy_import_done`, `last_scan`, `last_backup`) |
 | `GET /api/directories` | known working directories that still exist |
@@ -126,7 +136,7 @@ transcript, null if that message no longer exists>, "anchorLine": <line when anc
 | `POST /api/thread/open` | `{"id","launch": "warp|terminal"}` | `{"launched": "warp|terminal|null","command","run_id"}` (opens a terminal running `claude --resume <id>` in the session's directory) |
 | `POST /api/ingest` | `{}` | `{"ok": true,"stats": {...}}` — a full scan now |
 | `POST /api/backup` | `{}` | `{"ok": true,"at","backup","export","bytes","seconds"}` |
-| `POST /api/settings` | any of `default_model`, `default_preset`, `default_launch`, `ui_defaults_migrated`, `index_tool_output` | `{"ok": true}`; 400 for other keys |
+| `POST /api/settings` | any of `default_model`, `default_preset`, `default_launch`, `ui_defaults_migrated`, `index_tool_output` | `{"ok": true}`; 400 for other keys. Setting `index_tool_output` also returns `"search_maintenance": {...}`: turning it on indexes the tool output already ingested (backfill), turning it off removes it from the index. |
 
 Run statuses (table `run`, `GET /api/runs`): `starting`, `running`, `orphaned` (the app
 instance that started it died; another instance watches it), `succeeded`, `failed`,
@@ -163,10 +173,16 @@ Tests: `.venv/bin/python -m pytest tests`.
 - Recovery at start: if `forks.db` fails `PRAGMA quick_check` (or is not a database) it
   is renamed `forks.db.corrupt-<YYYYmmddTHHMMSS>` (with its `-wal`/`-shm`). If the
   database is then missing, the newest backup that passes `quick_check` is copied in
-  place; without a backup a new database is created and filled from the newest export
-  (app rows), or else from the legacy `forks.json.migrated`/`forks.json` and `prompts/`;
-  a full scan follows either way. What happened is in `GET /api/health` →
-  `recovery` / `startup`.
+  place. Without a backup a new database is built under `forks.db.rebuild` and filled
+  from the newest **readable** export (app rows): exports are tried newest first, and
+  an unreadable or invalid one is skipped with a warning on stderr (`recovery: skipping
+  unusable export …`) and listed in `recovery.export_restore.skipped`. Only when no
+  export is usable are the legacy `forks.json`/`forks.json.migrated` and `prompts/`
+  imported. The rebuilt file is renamed to `forks.db` only when complete, so a crash
+  during recovery leaves no half-built database (the next start recovers again). A full
+  scan follows in every case. The app always starts; `forks migrate` behaves the same.
+  What happened is in `GET /api/health` → `recovery` / `startup`.
+- `PRAGMA user_version` is the number of the latest applied migration (currently 2).
 
 ---
 
@@ -185,8 +201,8 @@ export CLAUDE_FORKS_HOME=$T/home CLAUDE_FORKS_CLAUDE_DIR=$T/claude CLAUDE_FORKS_
 (The fixture sessions' working directory `/tmp/forks-fixture-proj` does not exist, so
 runs on them fail by design; use the fixture env for items 10–12.) To make runs slow
 or failing without spending tokens, `tests/bin/claude` is a fake CLI: put
-`tests/bin` first on `PATH` and set `FAKE_CLAUDE_SLEEP=<seconds>` or
-`FAKE_CLAUDE_EXIT=<code>` in the app's environment.
+`tests/bin` first on `PATH` and set `FAKE_CLAUDE_SLEEP=<seconds>`,
+`FAKE_CLAUDE_EXIT=<code>` or `FAKE_CLAUDE_COST=<usd>` in the app's environment.
 
 | # | Item | How to exercise |
 |---|---|---|
@@ -203,7 +219,7 @@ or failing without spending tokens, `tests/bin/claude` is a fake CLI: put
 | 11 | Archive (fixture env) | `rm $T/claude/projects/-tmp-forks-fixture-proj/22222222-2222-4222-8222-222222222222.jsonl`; `POST /api/ingest` (or wait 60 s); `GET /api/sessions` still lists `22222222-…` with `transcriptStatus: "missing"`; `GET /api/session?id=22222222-…` still renders its messages. |
 | 12 | Rewrite (fixture env, with `CLAUDE_FORKS_LEGACY_DIR` pointing at a copy of `tests/fixtures/legacy`, which holds two threads on line 6 of session `11111111-…`) | `head -n 3` the parent transcript into itself (truncate below line 6); `POST /api/ingest`; `GET /api/health` → `orphan_anchors` / `orphan_forks` list those threads, `ok` stays true; append a new complete line → it appears in `GET /api/session`. |
 | 13 | Backup | after start: `ls "$CLAUDE_FORKS_HOME"/backups/forks-*.db "$CLAUDE_FORKS_HOME"/export/app-*.json`; at most 7 `forks-*.db` (create older dummy `forks-2026010N.db` files and `POST /api/backup` to see pruning). |
-| 14 | Recovery | stop the app; `echo garbage > "$DB"; rm -f "$DB-wal" "$DB-shm"`; start; `ls "$DB".corrupt-*`; `GET /api/health` → `recovery.state: "backup"` (or `"fresh"` with an export / legacy restore); the threads and chips of item 4 are back. |
+| 14 | Recovery | stop the app; `echo garbage > "$DB"; rm -f "$DB-wal" "$DB-shm"`; start; `ls "$DB".corrupt-*`; `GET /api/health` → `recovery.state: "backup"` (or `"fresh"` with an export / legacy restore); the threads and chips of item 4 are back. Variant: move `backups/` away, write `{not json` to a newer `export/app-29991231.json`, garbage the DB, start → the app starts, `recovery.export_restore.export` is the older valid export, `skipped` lists the broken one, and threads created after the legacy import are back. |
 | 15 | Usage | for a session: `sqlite3 "$DB" "SELECT sum(output_tokens) FROM model_response WHERE session_id='<id>' AND subagent_id IS NULL"` equals the sum of `message.usage.output_tokens` over the **last** line of each `message.id` in the main transcript file: `python3 -c "import json,sys; d={}; [d.__setitem__(o['message']['id'], o['message']['usage']['output_tokens']) for o in map(json.loads, open(sys.argv[1])) if o.get('type')=='assistant']; print(sum(d.values()))" <transcript>`. (Without `subagent_id IS NULL` the database sum also includes the session's subagent transcripts, which live in other files.) |
 | 16 | Images | paste an image into a thread follow-up (or `POST /api/thread/ask` with `images`); after the reply the user message has an image block with `src: "/api/attachment/<sha256>"`; `curl -o /dev/null -w '%{http_code}' $B/api/attachment/<sha256>` → 200, also after deleting `/private/tmp/claude-<uid>/<enc>/<session>/images`. |
 | 17 | Packages | `cat requirements.txt` pins `yoyo-migrations==9.0.0`, `PyYAML==6.0.4`, `psutil==7.2.2`, `pywebview==6.2.1`; `.venv/bin/pip check` → "No broken requirements found." |

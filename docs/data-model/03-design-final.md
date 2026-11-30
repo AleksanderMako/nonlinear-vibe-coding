@@ -1190,6 +1190,34 @@ Recorded by the implementer. Everything not listed here is implemented as design
 - **Legacy anchors without a resolvable message** get `entry_native_id = ''` (the
   column is NOT NULL) and therefore list as orphans; an empty selection becomes `-`.
 
+### Fix round after the black-box test (05-test-report.md)
+- **Recovery (M1).** §7.3 said "the newest JSON export"; it is now the newest *usable*
+  export: exports are tried newest first, unreadable or invalid ones are skipped with a
+  warning and recorded in `last_recovery.export_restore.skipped`, and only when none is
+  usable do the legacy files serve. The rebuilt database is assembled under
+  `forks.db.rebuild` (migrations + export restore) and renamed into place when complete;
+  before, a crash during the restore left an empty migrated database that the next start
+  accepted as healthy, silently losing every thread made after the legacy import.
+- **Slash-command prompts (m3).** Migration 0002 redefines `v_session_title`:
+  `first_prompt` falls back to the first `command` entry when the session has no typed
+  prompt, and the ingester indexes a command's name and arguments (`/review PR 42`) as a
+  `prompt` search_doc. Existing rows are backfilled by the scan.
+- **System reminders (m2).** An unclosed `<system-reminder>` is stripped to the end of
+  the text (display and search); already-indexed rows are re-cleaned by the scan.
+- **`index_tool_output`** now backfills already-ingested tool output when enabled and
+  removes it when disabled (the scan and `POST /api/settings` keep the index in line).
+- **`app_runs_cost_usd` (m4)** sums per-run increases of the cumulative cost the CLI
+  reports, not the reported figures themselves.
+- **Default model.** An inline run with no model chosen passes the settings model
+  explicitly (`ANTHROPIC_MODEL`, then settings files by precedence), because `claude
+  --resume` without `--model` keeps the session's last model; `run.model_requested`
+  stays NULL.
+- **`PRAGMA user_version`** = number of the latest migration: 1 after 0001 (as in the
+  spec DDL), 2 after 0002.
+- Terminal command: `cd <dir> && CLAUDE_CONFIG_DIR=… claude …` (the assignment used to
+  precede `cd`, so it never reached `claude`) (m1); `app.py` marks its instance stopped
+  on SIGTERM (m5); sidebar titles are capped at 160 characters; "↑ Top" jumps to 0.
+
 ### Not exercised live
 - Warp/Terminal launch was covered by tests with the launcher replaced, not by opening
   real terminal windows on this machine (it would start interactive Claude sessions).

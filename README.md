@@ -62,8 +62,15 @@ If the database is damaged or missing at start, it is moved aside as
 `forks.db.corrupt-<timestamp>` and rebuilt from, in this order: the newest
 healthy backup; otherwise the newest export (`export/app-*.json`, the app's
 own rows) plus a fresh scan; otherwise the legacy files plus a fresh scan.
-Conversations whose transcripts Claude Code already deleted only come back
-from a backup.
+Exports are tried newest first and an unreadable one is skipped with a warning;
+the rebuilt database replaces the damaged one only when complete, so the app
+always starts. Conversations whose transcripts Claude Code already deleted only
+come back from a backup.
+
+Search covers your prompts (including slash commands), Claude's replies and
+thinking. Tool output is indexed only after `POST /api/settings
+{"index_tool_output": true}`, which also indexes the tool output already
+ingested (setting it to false removes it again).
 
 ### Commands
 
@@ -159,7 +166,8 @@ with the Warp/Terminal launch, which can only pass a text prompt.
 ## Model picker
 
 Both the new-thread form and the follow-up box have a model dropdown. "Default"
-uses whatever your Claude settings say; the aliases (`fable`, `opus`, `sonnet`,
+uses whatever your Claude settings say (the app passes that model explicitly,
+because `claude --resume` on its own would keep the session's last model); the aliases (`fable`, `opus`, `sonnet`,
 `haiku`) always resolve to the latest of that family, and full IDs pin a
 version. The choice is passed as `claude --model` for that reply only, is
 remembered per thread for follow-ups, and every reply shows which model wrote
