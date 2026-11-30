@@ -90,6 +90,15 @@ HTTP equivalents while the app runs: `GET /api/health`, `GET /api/search?q=`,
 For ad-hoc writes with the macOS `sqlite3` CLI run `PRAGMA trusted_schema=ON;`
 first (the full-text index is maintained by triggers).
 
+## Navigating sessions
+
+The left panel is a drill-down tree. It starts with root sessions. Opening one
+shows it on the main screen and lists its threads in the panel; opening a
+thread shows that thread and lists its own threads, and so on. BACK and the
+breadcrumb climb back up; the breadcrumb entries are clickable. Typing in the
+filter box searches flat across every level. When a fork is opened as the main
+view, the messages inherited from its parent are collapsed behind a toggle.
+
 ## Threads: answers come back to the UI
 
 Highlight a passage, type a question and press **Ask here**. The app forks the
