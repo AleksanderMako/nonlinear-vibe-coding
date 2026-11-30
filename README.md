@@ -7,6 +7,81 @@ and start a new Claude session that continues from exactly that point.
 
     ./run.sh            # native window (pywebview)
     ./run.sh --browser  # same UI in your default browser
+    .venv/bin/python server.py [--port 8765]   # server only, open http://127.0.0.1:8765
+
+`run.sh` creates `.venv` and installs `requirements.txt` when needed
+(`.venv/bin/python -m pip install -r requirements.txt`; `requirements-dev.txt`
+adds pytest and datasette). Several copies may run at once (window, browser,
+`server.py`): they share one database safely.
+
+## Persistence
+
+Everything the app knows lives in one SQLite database (schema and rationale:
+`docs/data-model/03-design-final.md`, DDL `docs/data-model/03-schema.sql`):
+
+- **Claude Code's files are ingested, never modified.** `~/.claude/projects`
+  transcripts (and subagent transcripts), `sessions-index.json`,
+  `history.jsonl`, settings, `CLAUDE.md` and memory files and process locks
+  are read incrementally (only new complete lines of a growing transcript;
+  a rewritten file is re-ingested). A full sweep runs every 60 s; sessions
+  with a running reply are tailed every 2 s, and opening a session or thread
+  picks up new lines immediately.
+- **The database is the archive.** Claude Code deletes transcripts after about
+  30 days; their rows stay, the session stays in the list and its transcript
+  still renders. That is why the database is backed up.
+- **The app's own data** (threads/forks, anchors, prompts, runs with their
+  output, per-thread model and permission choices, defaults) is stored only
+  there.
+
+### Where
+
+| What | Default | Override |
+|---|---|---|
+| app data directory | `~/Library/Application Support/claude-session-forks/` | `CLAUDE_FORKS_HOME` |
+| database | `<app data>/forks.db` (WAL: also `-wal`, `-shm`) | `CLAUDE_FORKS_DB` |
+| Claude Code data read | `~/.claude` | `CLAUDE_FORKS_CLAUDE_DIR` (fixtures; runs then get `CLAUDE_CONFIG_DIR`) |
+| legacy `forks.json` / `prompts/` | the repo directory | `CLAUDE_FORKS_LEGACY_DIR` |
+| run output | `<app data>/runs/<run-uuid>.out/.err` (stream-json) | |
+| backups | `<app data>/backups/forks-YYYYMMDD.db` (7 kept) | |
+| app-data exports | `<app data>/export/app-YYYYMMDD.json` (7 kept) | |
+
+The database is deliberately outside the repo and outside synced folders
+(a synced `-wal` file can corrupt it); `.gitignore` excludes `*.db*`.
+
+### First start, backups, recovery
+
+On start the app checks the database (`PRAGMA quick_check`), applies
+migrations (`forks/migrations`, yoyo-migrations), registers itself, imports
+the legacy `forks.json` and `prompts/` once (then renames `forks.json` to
+`forks.json.migrated`; both stay as a last-resort recovery source and are not
+read again), scans `~/.claude` in the background (about 30 s the first time,
+well under a second afterwards) and takes a backup when the last one is more
+than a day old (then daily while running).
+
+If the database is damaged or missing at start, it is moved aside as
+`forks.db.corrupt-<timestamp>` and rebuilt from, in this order: the newest
+healthy backup; otherwise the newest export (`export/app-*.json`, the app's
+own rows) plus a fresh scan; otherwise the legacy files plus a fresh scan.
+Conversations whose transcripts Claude Code already deleted only come back
+from a backup.
+
+### Commands
+
+    .venv/bin/python -m forks ingest        # full (incremental) scan now; alias: rescan
+    .venv/bin/python -m forks health [--full]   # integrity, FTS, orphans, counts; exit 1 if not ok
+    .venv/bin/python -m forks backup        # backup + export now
+    .venv/bin/python -m forks search WORDS  # full-text search (prompts, replies, thinking)
+    .venv/bin/python -m forks export FILE   # app rows as JSON
+    .venv/bin/python -m forks purge [--yes] # drop archived rows of deleted transcripts no thread uses
+    .venv/bin/python -m forks paths         # print the locations in use
+    .venv/bin/python -m pytest tests        # test suite (fixtures in tests/fixtures)
+
+HTTP equivalents while the app runs: `GET /api/health`, `GET /api/search?q=`,
+`POST /api/ingest`, `POST /api/backup` (all endpoints:
+`docs/data-model/04-interface.md`). To browse the database:
+`.venv/bin/datasette "$HOME/Library/Application Support/claude-session-forks/forks.db"`.
+For ad-hoc writes with the macOS `sqlite3` CLI run `PRAGMA trusted_schema=ON;`
+first (the full-text index is maintained by triggers).
 
 ## Threads: answers come back to the UI
 
@@ -17,6 +92,9 @@ thread panel, anchored to the highlighted message as a 💬 chip. Follow-ups in
 the panel run `claude -p --resume` on the same fork, so the thread keeps its
 context. "Open thread in Warp" hands the same session to a terminal; the panel
 keeps tailing the transcript, so replies from the terminal show up too.
+Each run is recorded (command, model, preset, exit status, cost reported by
+Claude Code, output, and which transcript lines it produced); only one run per
+session at a time, a second request is refused until the first finishes.
 Headless runs cannot show a permission prompt, so by default anything your
 settings do not already allow is denied (shell commands with variables are a
 common casualty). The **Perms** picker next to the model picker pre-approves
@@ -30,7 +108,7 @@ tools for that reply:
 | shell + edits + web | `acceptEdits` plus `--allowedTools Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch` | you want the thread to actually do work |
 | bypass all | `--dangerously-skip-permissions` | throwaway or sandboxed directories only |
 
-The choice is remembered per thread and as your default. A more permanent fix
+The choice is remembered per thread and as your default (both in the database). A more permanent fix
 is an allow list in the project's `.claude/settings.json` (for example
 `Bash(*)`), which applies to every run in that directory.
 
@@ -73,7 +151,9 @@ Thumbnails appear under the box and can be removed before sending. Images are
 sent as real image blocks: the backend switches that run to
 `--input-format stream-json` and writes the prompt plus images to stdin, which
 is the only headless path that carries images. They show inline in the thread
-afterwards (click to enlarge). Images only work with "answer in the app", not
+afterwards (click to enlarge). Images (yours and the copies Claude Code saves
+to its scratch directory) are copied into the database and served from
+`/api/attachment/<sha256>`, so they still show after `/private/tmp` is cleared. Images only work with "answer in the app", not
 with the Warp/Terminal launch, which can only pass a text prompt.
 
 ## Model picker
@@ -87,20 +167,29 @@ it. The list of models lives in `static/index.html` if you want to add one.
 
 ## How a fork works
 
-1. The UI lists every transcript under `~/.claude/projects/*/*.jsonl`, newest
-   message first, using `sessions-index.json` for titles.
+1. The UI lists every session in the database (every transcript ever seen
+   under `~/.claude/projects/*/*.jsonl`), newest message first, titled by
+   Claude Code's AI title (or custom title, the thread question for forks,
+   then the first prompt).
 2. Highlight text in a message and click **Fork from here**. Messages after the
    highlighted one are dimmed: they will not be part of the new session.
 3. Type your question and press **Start session** (or ⌘⏎). The backend:
-   - copies the transcript up to and including the highlighted message into a
-     new `<new-id>.jsonl` next to the original, rewriting `sessionId` and
-     dropping any tool call in the last message whose result would be missing;
-   - writes a prompt file quoting the highlighted passage plus your question;
-   - opens Warp (via a launch configuration in `~/.warp/launch_configurations`)
-     or Terminal.app running
-     `cd <project> && claude --resume <new-id> "$(cat prompt.txt)"`.
+   - ingests the parent transcript and checks the highlighted message is
+     still at that line (the request carries its id; otherwise 409);
+   - copies the transcript bytes up to and including the highlighted message
+     into a new `<new-id>.jsonl` next to the original, rewriting only
+     `sessionId` and dropping any tool call in the last message whose result
+     would be missing;
+   - records the thread (anchor, fork, prompt quoting the passage plus your
+     question, run) in the database;
+   - answers in the panel (`claude -p --resume <new-id> --output-format
+     stream-json --verbose ...`), or opens Warp (via a launch configuration in
+     `~/.warp/launch_configurations`) or Terminal.app running
+     `cd <project> && claude --resume <new-id> "$(cat <prompt file>)"`.
 4. The new session has the real conversation history (including tool calls and
    results) up to the fork point, so Claude answers in context. Forks appear in
-   the list with a **fork** badge; `forks.json` records where each came from.
+   the list with a **fork** badge; the database records where each came from.
+   Copies made outside the app (e.g. `claude --fork-session`) are detected
+   from their shared message ids.
 
 Original sessions are never modified.

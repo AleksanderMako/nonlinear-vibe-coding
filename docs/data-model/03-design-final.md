@@ -1110,3 +1110,91 @@ The core tables, views, fork, anchor and run logic need no change.
 | Adapter boundary | Ingester and runner per provider (§4, §11.2, §12). |
 | Core tables free of Claude-only semantics | Renamed (`native_id`, `turn_id`, `call_id`, `tool_call` blocks, `cache_write_tokens`, `approval`, `mode new/resume`, `stdin_format`, `reported_*`); Claude-only attributes moved to `cc_entry`, `cc_response`, `cc_session`; presets made provider-neutral with `permission_preset_args`; Claude mirror tables renamed `cc_*` as extension tables. |
 | Only Claude Code implemented; "Adding another provider" | §12. |
+
+---
+
+## Deviations (implementation, stage 3)
+
+Recorded by the implementer. Everything not listed here is implemented as designed.
+
+### Verified, no correction needed
+- **stream-json field names (§11.5, §13.5).** Confirmed with one real run of
+  `claude -p --session-id <id> --output-format stream-json --verbose --model haiku`
+  (claude 2.1.326, scratch directory). `system`/`init` carries `session_id`, `model`
+  and `claude_code_version` (the source of `reported_cli_version`); `result` carries
+  `subtype`, `is_error`, `total_cost_usd`, `duration_ms`, `duration_api_ms`,
+  `num_turns` and `result` (the reply text). The init event is preceded by
+  `system/hook_started` and `system/hook_response` events, so the parser matches on
+  `subtype = 'init'`, not on the first line.
+
+### Additions
+- **`CLAUDE_FORKS_LEGACY_DIR`** (default: the repo). Without it, a fixture run
+  (`CLAUDE_FORKS_CLAUDE_DIR`) would import, and rename, the real legacy files.
+- **The legacy source is `forks.json`, else `forks.json.migrated`.** The design
+  keeps `.migrated` as a recovery source (§7.3) but the import read only
+  `forks.json`; now a database rebuilt without backup or export re-imports from it.
+- **`CLAUDE_CONFIG_DIR`** is passed to the `claude` children (and prefixed to the
+  terminal command) when `CLAUDE_FORKS_CLAUDE_DIR` is not `~/.claude`, so runs on
+  fixtures write where the app reads.
+- Endpoints beyond §11.3: `GET /api/costs`, `GET /api/runs`, `GET/POST
+  /api/settings` (§8.5 step 6: the UI's `localStorage` defaults are moved there once),
+  `GET /api/directories`, `POST /api/ingest`, `POST /api/backup`; `server.py --port`.
+  CLI: `python -m forks migrate|ingest|rescan|health|backup|search|export|purge|paths`.
+- Run status **`killed`** is used for a child ended by a signal; `/api/health` marks
+  each instance `alive`.
+
+### Changes
+- **Startup order (§11.4).** Recovery and migrations, then (when the database was
+  rebuilt from nothing) the export restore, instance registration and the legacy
+  import run *before* the HTTP server accepts requests; the full scan, fork detection
+  and the first backup follow in the background. The legacy import ingests just the
+  transcripts it resolves against (a few files) instead of waiting for the full scan.
+  Reason: an export or legacy restore that ran after the UI could already create
+  forks would collide on app-row ids (`INSERT OR IGNORE` would drop restored rows).
+- **`busy_timeout = 30000`** instead of 5000: the first ingest of a large transcript
+  holds the write lock for a few seconds and request threads must wait, not fail.
+- **Process locks (`cc_process`) are live state, not archive.** A lock whose pid is
+  gone or belongs to another process (start time differs) is not ingested, and a
+  vanished lock file deletes its rows; otherwise `open_in_cli` would stay true
+  forever. `procStart` is a UTC `ctime` string (verified on this machine).
+- **Settings content is redacted** before `cc_settings_file.content_json`: values
+  under `env` and of keys that look like credentials (token, secret, password, key,
+  auth, cookie) become `"<redacted>"`.
+- **Fork detection** adds three rules to "last shared id not inherited, then longest
+  prefix": a candidate that continued after the shared prefix *later* than the child
+  is the copy, not the parent; a session that adds nothing after the shared prefix is
+  never a child; and children are resolved in rounds (a child waits while its chosen
+  parent is itself an undetected copy), because on real data two sibling copies were
+  otherwise attached to each other. Cycles are refused.
+- **`lost` runs** still get `result_*` filled from their `runs/<uuid>.out` when the
+  `result` event is there, and the UI shows no error for a lost run whose result was
+  `success`.
+- **`GET /api/health`** runs `PRAGMA quick_check` by default (`?full=1` or `forks
+  health --full` for `integrity_check`, about 1.5 s on 220 MB).
+- **Acceptance item 15** needs `AND subagent_id IS NULL` to compare with the main
+  transcript file: a session's `model_response` rows also include its subagents'
+  responses, which live in other files.
+- **Session list filter** (Q1): `title IS NOT NULL AND message_count > 0`, i.e. the
+  old app's "has a title or a prompt".
+- **Chips** carry the anchored message's *current* line, resolved through
+  `anchor.entry_native_id`; an orphaned anchor gets `line: null` and no chip is drawn
+  on an unrelated message (the thread stays reachable from the sidebar).
+- **Search input** is turned into quoted FTS5 tokens (a trailing `*` keeps prefix
+  search), so user text can never be an FTS syntax error.
+- **Terminal prompts** are written to `<app data>/runs/<run-uuid>.prompt.txt`
+  (`app_prompt.prompt_file_path`) instead of the legacy `prompts/` directory.
+- **Fork copy (§8.4)**: the top-level `sessionId` is rewritten as a byte replacement
+  when its `"sessionId":"<old>"` occurs exactly once in the line, otherwise the line
+  is re-serialised compactly; unparseable parent lines are copied verbatim; the cut
+  line is re-serialised only when tool calls are dropped from it.
+- **Legacy anchors without a resolvable message** get `entry_native_id = ''` (the
+  column is NOT NULL) and therefore list as orphans; an empty selection becomes `-`.
+
+### Not exercised live
+- Warp/Terminal launch was covered by tests with the launcher replaced, not by opening
+  real terminal windows on this machine (it would start interactive Claude sessions).
+
+### Environment fix
+- `.venv/bin/pip` had a shebang pointing at the repo's former location
+  (`~/Desktop/claude-fork-ui`); pip 26.1.1 was reinstalled into the venv so the
+  scripts point at the current interpreter.
