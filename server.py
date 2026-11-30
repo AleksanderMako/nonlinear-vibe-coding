@@ -171,6 +171,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(actions.ask(conn, mgr, body, "thread_follow_up"))
             if u.path == "/api/thread/open":
                 return self.send_json(actions.open_in_terminal(conn, mgr, body))
+            if u.path == "/api/view":
+                iid = SERVICE.instance.instance_id if SERVICE and SERVICE.instance else None
+                return self.send_json(actions.record_view(conn, body, iid))
             if u.path == "/api/ingest":
                 stats = SERVICE.scheduler.sweep_once(conn)
                 return self.send_json({"ok": True, "stats": stats})

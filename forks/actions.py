@@ -308,3 +308,30 @@ def open_in_terminal(conn, mgr, body):
                        cwd=cwd, prompt=None, image_blocks=[], transcript_path=cc_ingest.session_file_path(conn, sid))
     res = post()
     return {"launched": res.get("launched"), "command": res.get("command"), "run_id": res.get("run_id")}
+
+
+VIEW_KINDS = ("main", "thread")
+
+
+def record_view(conn, body, instance_id=None):
+    """The user opened a session on the main screen ('main') or as a thread ('thread').
+
+    Appends a view_event row; it counts towards the session's last_interacted_at and, through
+    the fork lineage, every ancestor's effective_last_interacted_at.
+    """
+    from . import repo
+    sid = body.get("id") or body.get("session_id") or ""
+    kind = body.get("kind") or "main"
+    if kind not in VIEW_KINDS:
+        raise BadRequest("kind must be 'main' or 'thread'")
+    if not isinstance(sid, str) or not paths.UUID_RE.match(sid) or \
+            not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
+        raise NotFound("unknown session")
+    with db.write(conn):
+        if instance_id and not db.one(conn, "SELECT 1 FROM app_instance WHERE instance_id = ?", instance_id):
+            instance_id = None
+        viewed_at = conn.execute("""INSERT INTO view_event (session_id, kind, viewed_at, instance_id) VALUES (?, ?, ?, ?)
+                                    RETURNING viewed_at""", (sid, kind, db.now_iso(), instance_id)).fetchone()[0]
+    out = {"ok": True, "id": sid, "kind": kind, "viewed_at": db.iso_to_epoch(viewed_at)}
+    out.update(repo.interaction(conn, sid) or {})
+    return out

@@ -68,10 +68,11 @@ def fork_info(conn, session_id):
 # ------------------------------------------------------------------ Q1 session list
 def list_sessions(conn):
     rows = conn.execute("""
-        SELECT l.*, sf.path, sf.size_bytes, sf.mtime_ns
+        SELECT l.*, sf.path, sf.size_bytes, sf.mtime_ns, x.last_interacted_at, x.effective_last_interacted_at
         FROM v_session_list l
         JOIN session s ON s.session_id = l.session_id
         LEFT JOIN source_file sf ON sf.file_id = s.file_id
+        LEFT JOIN v_session_effective x ON x.session_id = l.session_id
         WHERE l.title IS NOT NULL AND l.message_count > 0""").fetchall()
     forks = {r["id"]: _fork_dict(conn, r) for r in conn.execute(FORK_SQL + """
         WHERE s.session_id IN (SELECT session_id FROM fork UNION SELECT session_id FROM app_prompt
@@ -94,9 +95,25 @@ def list_sessions(conn):
             "rootSessionId": r["root_session_id"], "origin": r["origin"],
             "transcriptStatus": r["transcript_status"], "running": bool(r["running"]),
             "openInCli": bool(r["open_in_cli"]),
+            "last_interacted_at": _epoch(r["last_interacted_at"]),
+            "effective_last_interacted_at": _epoch(r["effective_last_interacted_at"]),
         })
-    out.sort(key=lambda s: s["mtime"] or 0, reverse=True)
+    # Most recently touched first, a parent where its most recently touched descendant would be
+    # (feature: last-interacted ordering); ties (and unknowns, last) by mtime.
+    out.sort(key=lambda s: (s["effective_last_interacted_at"] is not None, s["effective_last_interacted_at"] or 0,
+                            s["mtime"] or 0), reverse=True)
     return out
+
+
+def interaction(conn, session_id):
+    """Own and effective last-interacted times of one session (epoch seconds, None if unknown)."""
+    r = conn.execute("""SELECT i.last_message_at, i.last_run_at, i.last_view_at, x.last_interacted_at,
+                               x.effective_last_interacted_at
+                        FROM v_session_interaction i JOIN v_session_effective x USING (session_id)
+                        WHERE i.session_id = ?""", (session_id,)).fetchone()
+    if r is None:
+        return None
+    return {k: _epoch(r[k]) for k in r.keys()}
 
 
 # ------------------------------------------------------------------ Q2/Q3 transcript and thread messages

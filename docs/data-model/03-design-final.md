@@ -355,6 +355,9 @@ with `json_valid` checks, only for open-ended payloads.
   - the transcript byte range the run grew;
   - what the CLI reported (`reported_*`, `result_*`).
 - **session_pref**: per-thread remembered model, preset and target.
+- **view_event** (migration 0003): the user opened a session on the main screen
+  (`main`) or as a thread (`thread`); time and app instance. Feeds the
+  "last interacted" ordering (`docs/features/last-interacted-ordering.md`).
 
 ### 5.6 Views
 
@@ -377,6 +380,8 @@ with `json_valid` checks, only for open-ended payloads.
 | `v_orphan_anchor`, `v_orphan_fork` | app references whose target entry is not in the database |
 | `v_run_entry` | exactly which entries a run produced |
 | `v_redundant_marker_entry` | image-marker lines duplicating an inline image |
+| `v_session_interaction` | (0003) own `last_interacted_at` = latest own message, run start/end, view |
+| `v_session_effective` | (0003) `effective_last_interacted_at` = max over the session and its fork descendants |
 | `v_app_tables` | app-owned tables, for export and restore |
 
 ---

@@ -200,7 +200,9 @@ def test_app_browser_marks_instance_stopped_on_sigterm(env):
 
 # ------------------------------------------------------------------ notes
 def test_user_version(conn):
-    assert one(conn, "PRAGMA user_version") == 2
+    from forks import migrate
+    n = len([f for f in os.listdir(migrate.MIGRATIONS_DIR) if f.endswith(".sql")])
+    assert one(conn, "PRAGMA user_version") == n == 3   # = number of the latest migration
 
 
 def test_index_tool_output_backfills_and_removes(conn):

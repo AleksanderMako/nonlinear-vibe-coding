@@ -99,6 +99,15 @@ breadcrumb climb back up; the breadcrumb entries are clickable. Typing in the
 filter box searches flat across every level. When a fork is opened as the main
 view, the messages inherited from its parent are collapsed behind a toggle.
 
+Every level of the panel (roots, a session's threads, search results) is
+ordered by when you last interacted with a session or anything forked from it:
+its last own message (a fork's copied history does not count), the start or
+end of the app's last run on it, or the last time you opened it here (opening
+a session or a thread is recorded in the database, so the order survives
+restarts and is part of backups). A parent therefore sits where its most
+recently touched thread would. Hover an item to see its own and its effective
+time; a session used in a terminal moves up after the next scan.
+
 ## Threads: answers come back to the UI
 
 Highlight a passage, type a question and press **Ask here**. The app forks the

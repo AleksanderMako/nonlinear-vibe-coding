@@ -146,6 +146,8 @@
   .nav .crumbs span:hover { color: var(--cyan); }
   .nav .lvl { font: 10px "Share Tech Mono", monospace; letter-spacing: .2em; color: var(--acid); text-transform: uppercase; }
   .item .cnt { color: var(--acid); }
+  .item .sub .when { white-space: nowrap; }
+  .item .sub .own { opacity: .7; }
   .item.viewing { box-shadow: inset 0 0 0 1px rgba(198,255,0,.5); }
   .list .empty-level { padding: 18px 14px; color: var(--muted); font: 12px "Share Tech Mono", monospace; }
   .inherited-toggle { max-width: 900px; margin: 0 auto 14px; padding: 8px 14px; border: 1px dashed var(--border); color: var(--muted); font: 12px "Share Tech Mono", monospace; cursor: pointer; letter-spacing: .05em; }
@@ -421,6 +423,18 @@ const state = { sessions: [], current: null, data: null, cut: null, selection: '
 async function loadSessions() {
   const r = await fetch('/api/sessions'); state.sessions = await r.json(); renderList();
 }
+// Every level is ordered by effective_last_interacted_at (own or any descendant's last message,
+// run or view), newest first; ties by mtime. The API already sorts; this keeps each level explicit.
+const effOf = s => s.effective_last_interacted_at ?? -Infinity;
+const byEffective = (a, b) => (effOf(b) - effOf(a)) || ((b.mtime || 0) - (a.mtime || 0));
+// Opening a session (main screen) or a thread records a view, then the list re-renders in the new order.
+async function recordView(id, kind) {
+  try {
+    const r = await fetch('/api/view', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id, kind }) });
+    if (r.ok) await loadSessions();
+  } catch (e) {}
+}
+function fmtFull(t) { return t == null ? 'unknown' : new Date(t * 1000).toLocaleString([], {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}); }
 function fmtTime(t) {
   const d = new Date(t * 1000), now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
@@ -442,12 +456,12 @@ function renderList() {
   let items;
   if (q) {  // search is flat across every level
     nav.style.display = 'none';
-    items = state.sessions.filter(s => (s.title + ' ' + s.project + ' ' + s.firstPrompt).toLowerCase().includes(q));
+    items = state.sessions.filter(s => (s.title + ' ' + s.project + ' ' + s.firstPrompt).toLowerCase().includes(q)).sort(byEffective);
   } else {
     nav.style.display = '';
     const parent = state.navParent ? byId()[state.navParent] : null;
     if (state.navParent && !parent) state.navParent = null;
-    items = state.navParent ? childrenOf(state.navParent) : state.sessions.filter(isRoot);
+    items = (state.navParent ? childrenOf(state.navParent) : state.sessions.filter(isRoot)).sort(byEffective);
     $('#navBack').style.display = state.navParent ? '' : 'none';
     $('#navLevel').textContent = state.navParent ? `${items.length} thread${items.length === 1 ? '' : 's'}` : 'roots';
     const crumbs = $('#navCrumbs'); crumbs.innerHTML = '';
@@ -466,8 +480,14 @@ function renderList() {
     const kids = childrenOf(s.id).length;
     d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '') + (state.thread === s.id ? ' viewing' : '');
     const badge = q && !isRoot(s) ? '<span class="badge">fork</span> ' : '';
+    const own = s.last_interacted_at, eff = s.effective_last_interacted_at;
+    d.dataset.id = s.id;
+    d.dataset.lastInteractedAt = own ?? '';
+    d.dataset.effectiveLastInteractedAt = eff ?? '';
+    d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
+    const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span>${fmtTime(s.mtime)}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}</div>`;
+      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}</div>`;
     d.onclick = () => { state.navParent = s.id; if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -483,6 +503,7 @@ $('#search').oninput = renderList;
 // ------------------------------------------------------------ transcript
 async function openSession(s) {
   state.current = s; closeFork(); renderList();
+  recordView(s.id, 'main');
   $('#title').textContent = s.title; $('#meta').textContent = 'loading…';
   const r = await fetch('/api/session?path=' + encodeURIComponent(s.path));
   const data = await r.json();
@@ -791,6 +812,7 @@ async function refreshCurrent() {
     renderTranscript(data);
     if (atBottom) t.scrollTop = t.scrollHeight;
   }
+  if (state.data && state.data.running && !data.running) loadSessions();
   state.data = data; setComposer(data);
 }
 async function sendContinue() {
@@ -800,7 +822,7 @@ async function sendContinue() {
     body: JSON.stringify({ path: state.current.path, question: q, model: $('#continueModel').value, perm: $('#continuePerm').value, images: takeImages('continueText') }) });
   const out = await r.json();
   if (out.error) { setComposer({ running: false, error: out.error }); return; }
-  $('#continueText').value = ''; setComposer({ running: true }); setTimeout(refreshCurrent, 800);
+  $('#continueText').value = ''; setComposer({ running: true }); setTimeout(refreshCurrent, 800); loadSessions();
 }
 $('#continueBtn').onclick = sendContinue;
 $('#continueText').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendContinue(); });
@@ -833,6 +855,7 @@ function openThread(id, push) {
   document.querySelectorAll('#transcript .chip, #transcript mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
   $('#threadBack').classList.toggle('show', state.threadStack.length > 0);
   renderList();
+  recordView(id, 'thread');
   showMode('thread');
   pollThread(); state.poll = setInterval(pollThread, 1500);
 }
@@ -873,6 +896,8 @@ async function pollThread() {
     if (atBottom) box.parentElement.scrollTop = box.parentElement.scrollHeight;
   }
   $('#typing').style.display = t.running ? '' : 'none';
+  if (state.threadWasRunning && !t.running) loadSessions();  // the run's end time counts as an interaction
+  state.threadWasRunning = t.running;
   $('#threadErr').style.display = t.error ? '' : 'none'; if (t.error) $('#threadErr').textContent = t.error;
   $('#sendFollowup').disabled = t.running;
   const chip = document.querySelector(`.chip[data-fork="${id}"]`); if (chip) chip.classList.toggle('running', t.running);
@@ -883,7 +908,7 @@ async function sendFollowup() {
   const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value, perm: $('#threadPerm').value, images: takeImages('followup') }) });
   const out = await r.json();
   if (out.error) { $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
-  $('#followup').value = ''; $('#typing').style.display = ''; pollThread();
+  $('#followup').value = ''; $('#typing').style.display = ''; pollThread(); loadSessions();
 }
 $('#sendFollowup').onclick = sendFollowup;
 $('#followup').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendFollowup(); });
@@ -957,6 +982,8 @@ $('#go').onclick = async () => {
 };
 
 loadSessions();
+// Sessions used in a terminal move up after the next scan; pick that up when the window regains focus.
+window.addEventListener('focus', () => loadSessions());
 </script>
 </body>
 </html>

@@ -112,7 +112,7 @@ transcript, null if that message no longer exists>, "anchorLine": <line when anc
 
 | Endpoint | Response |
 |---|---|
-| `GET /api/sessions` | `[Session]` newest first. Session: `{"id","path","project","cwd","title","titleSource": "custom|fork_question|ai|provider_summary|first_prompt","firstPrompt","mtime": <epoch s of last main-thread message>,"size","messageCount","ownMessageCount","fork": ForkInfo|null,"depth": 0..n,"rootSessionId","origin": "external|fork|app_new","transcriptStatus": "ok|missing|error|pending","running","openInCli"}`. Only sessions with a title (or first prompt) and at least one message. Titles are capped at 160 characters (ending in `…`), `firstPrompt` at 300. A session whose prompts are only slash commands is titled by its first command and arguments (e.g. `/review PR 42`, `titleSource: "first_prompt"`). Fork titles are prefixed with `↳ ` per depth level. A response (several transcript lines) counts as one message; `ownMessageCount` excludes a fork's copied prefix. |
+| `GET /api/sessions` | `[Session]` sorted by `effective_last_interacted_at` descending, ties by `mtime` descending, sessions with nothing known (`null`) last (see "Last interacted" below). Session: `{"id","path","project","cwd","title","titleSource": "custom|fork_question|ai|provider_summary|first_prompt","firstPrompt","mtime": <epoch s of last main-thread message>,"size","messageCount","ownMessageCount","fork": ForkInfo|null,"depth": 0..n,"rootSessionId","origin": "external|fork|app_new","transcriptStatus": "ok|missing|error|pending","running","openInCli","last_interacted_at","effective_last_interacted_at"}`. Only sessions with a title (or first prompt) and at least one message. Titles are capped at 160 characters (ending in `…`), `firstPrompt` at 300. A session whose prompts are only slash commands is titled by its first command and arguments (e.g. `/review PR 42`, `titleSource: "first_prompt"`). Fork titles are prefixed with `↳ ` per depth level. A response (several transcript lines) counts as one message; `ownMessageCount` excludes a fork's copied prefix. |
 | `GET /api/session?path=<transcript path>` or `?id=<session id>` | `{"id","path","meta": {"cwd","sessionId","gitBranch","title"},"messages": [Message],"running","error": "<text>|null","openInCli","lastRunStatus","transcriptStatus","forks": [Chip]}`. New lines of the transcript are ingested before answering. 400 for a path outside the Claude projects dir, 404 for an unknown id. |
 | `GET /api/thread?id=<session id>` | `{"fork": ForkInfo,"messages": [Message] (for a fork: only the messages after the cut),"forks": [Chip] (threads anchored inside this thread),"crumbs": [{"id","title"}] root first,"running","error","openInCli","lastRunStatus"}`. 404 `{"error":"unknown fork"}`. |
 | `GET /api/file?path=<image path>` | image bytes; only images under the Claude scratch dirs (`/private/tmp/claude-<uid>`) or the Claude dir; 404 otherwise |
@@ -134,9 +134,44 @@ transcript, null if that message no longer exists>, "anchorLine": <line when anc
 | `POST /api/continue` | `{"path" or "id","question","model","perm","images"}` | `{"ok": true,"id","run_id"}`; **409** while a run for that session is active |
 | `POST /api/thread/ask` | `{"id","question","model","perm","images"}` | same; 404 unknown session; **409** while a run is active |
 | `POST /api/thread/open` | `{"id","launch": "warp|terminal"}` | `{"launched": "warp|terminal|null","command","run_id"}` (opens a terminal running `claude --resume <id>` in the session's directory) |
+| `POST /api/view` | `{"id": "<session id>", "kind": "main\|thread"}` (`kind` defaults to `main`) | `{"ok": true,"id","kind","viewed_at","last_message_at","last_run_at","last_view_at","last_interacted_at","effective_last_interacted_at"}` (epoch seconds; the last five are the session's values after the view). Appends a `view_event` row. 400 for another `kind`; 404 for an unknown session. The UI calls it whenever a session is opened on the main screen (`main`: sidebar item, sidebar breadcrumb, sidebar BACK, a new session) or a thread is opened in the thread panel (`thread`: chip, nested chip, inline mark, thread BACK, a new fork), then reloads `GET /api/sessions`. `GET /api/session` and `GET /api/thread` do **not** record views (the UI polls them while a run is going). |
 | `POST /api/ingest` | `{}` | `{"ok": true,"stats": {...}}` — a full scan now |
 | `POST /api/backup` | `{}` | `{"ok": true,"at","backup","export","bytes","seconds"}` |
 | `POST /api/settings` | any of `default_model`, `default_preset`, `default_launch`, `ui_defaults_migrated`, `index_tool_output` | `{"ok": true}`; 400 for other keys. Setting `index_tool_output` also returns `"search_maintenance": {...}`: turning it on indexes the tool output already ingested (backfill), turning it off removes it from the index. |
+
+### Last interacted (ordering of the session list)
+
+Feature spec: `docs/features/last-interacted-ordering.md`. Both fields are epoch seconds,
+`null` only when nothing is known.
+
+- `last_interacted_at` = the latest of
+  1. the session's last own main-thread message: entries with `thread_key = ''` and role
+     `human`, `assistant`, `tool_result`, `command`, `task_notification` or `compact_summary`
+     (system events, attachment/context lines, meta lines and subagent transcripts do not
+     count); for a fork only entries with `seq >= fork.inherited_until_seq` (the copied
+     prefix does not count);
+  2. the start or end (`coalesce(ended_at, started_at)`) of the app's latest run on it, any status;
+  3. its latest `view_event.viewed_at` (`POST /api/view`).
+- `effective_last_interacted_at` = max of the session's own value and that of every
+  descendant along `fork.parent_session_id`, to any depth.
+
+SQL: views `v_session_interaction` (`session_id, last_message_at, last_run_at, last_view_at,
+last_interacted_at`, ISO strings) and `v_session_effective` (`session_id, last_interacted_at,
+effective_last_interacted_at`; a recursive CTE over `fork`). Table `view_event (view_id,
+session_id, kind 'main'|'thread', viewed_at, instance_id)`; it is an app table (in
+`v_app_tables`), so it is in the JSON export and restored by recovery. Nothing is cached: a run
+row, a view row or newly ingested transcript lines change the values on the next query, so a
+session used in a terminal moves up after the next scan (`POST /api/ingest`, the 60 s sweep,
+or opening it).
+
+UI: every sidebar level (roots, a session's threads, flat search results) is ordered by
+`effective_last_interacted_at` descending, ties by `mtime`. Each item carries
+`data-id`, `data-last-interacted-at` and `data-effective-last-interacted-at` (epoch seconds,
+empty when unknown) and a hover tooltip (`title`) `last interacted: <local time>` /
+`effective (incl. threads): <local time>`. The secondary line shows the effective time and, when
+a descendant is newer, `(own <time>)`. The list is reloaded after a view is recorded, after a
+run is started (fork, follow-up, continue, new session), when a watched run ends, and when the
+window regains focus.
 
 Run statuses (table `run`, `GET /api/runs`): `starting`, `running`, `orphaned` (the app
 instance that started it died; another instance watches it), `succeeded`, `failed`,
@@ -182,7 +217,8 @@ Tests: `.venv/bin/python -m pytest tests`.
   during recovery leaves no half-built database (the next start recovers again). A full
   scan follows in every case. The app always starts; `forks migrate` behaves the same.
   What happened is in `GET /api/health` → `recovery` / `startup`.
-- `PRAGMA user_version` is the number of the latest applied migration (currently 2).
+- `PRAGMA user_version` is the number of the latest applied migration (currently 3:
+  `0001.baseline`, `0002.command-titles`, `0003.last-interacted`).
 
 ---
 

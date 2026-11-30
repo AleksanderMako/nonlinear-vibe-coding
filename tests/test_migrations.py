@@ -12,15 +12,15 @@ def objects(c):
 
 def test_migrate_applies_baseline_once(env):
     from forks import config, migrate
-    assert migrate.migrate() == ["0001.baseline", "0002.command-titles"]
+    assert migrate.migrate() == ["0001.baseline", "0002.command-titles", "0003.last-interacted"]
     assert migrate.migrate() == []
     c = sqlite3.connect(config.db_path())
-    assert objects(c) == {"table": 54, "view": 19, "index": 38, "trigger": 6}
+    assert objects(c) == {"table": 55, "view": 21, "index": 39, "trigger": 6}  # 0003: view_event, 2 views, 1 index
     assert c.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
     assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert c.execute("SELECT count(*) FROM permission_preset").fetchone()[0] == 5
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2  # = the latest migration
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 3  # = the latest migration
 
 
 def test_connect_sets_pragmas(conn):
