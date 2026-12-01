@@ -232,6 +232,9 @@
   .tv-bar .tv-name { font-weight: 700; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
   .tv-bar .tv-count, .tv-bar .tv-hint { font: 11px "Share Tech Mono", monospace; color: var(--muted); white-space: nowrap; flex: none; }
   .tv-bar .tv-count { color: var(--acid); }
+  .tv-bar .tv-count.toggle { cursor: pointer; user-select: none; padding: 3px 6px; border: 1px solid transparent; }
+  .tv-bar .tv-count.toggle:hover { border-color: rgba(198,255,0,.5); }
+  .tv-bar .tv-count.toggle.open { border-color: rgba(198,255,0,.5); background: rgba(198,255,0,.08); }
   .tv-bar .btn { padding: 4px 10px; font-size: 11px; flex: none; }
   .tv-bar input { width: 210px; padding: 5px 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text); outline: none; font: 12px "Share Tech Mono", monospace; clip-path: var(--cut); flex: none; }
   .tv-bar input:focus { border-color: var(--acid); box-shadow: inset 0 0 12px rgba(198,255,0,.15); }
@@ -243,6 +246,8 @@
   .tv-results .hit .t b { color: var(--cyan); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .tv-results .hit .s { color: var(--text); opacity: .9; word-break: break-word; }
   .tv-results .none { padding: 8px 12px; color: var(--muted); font: 11px "Share Tech Mono", monospace; }
+  .tv-results .fold { position: sticky; top: -6px; margin-top: -6px; display: flex; justify-content: space-between; align-items: center; padding: 5px 12px; background: rgba(11,14,23,.98); border-bottom: 1px solid rgba(198,255,0,.25); font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .tv-results .fold a { color: var(--acid); cursor: pointer; }
   mark.find { background: var(--acid); color: #000; padding: 0 1px; }
   .tcard.hit { border-color: var(--acid); box-shadow: 0 0 0 1px var(--acid), 0 0 22px rgba(198,255,0,.35); }
   .tcard.dim { opacity: .35; }
@@ -516,7 +521,7 @@
       <span class="tv-name" id="tvName"></span>
       <span class="tv-count" id="tvCount"></span>
       <input id="tvSearch" placeholder="Find in tree… ( / )" autocomplete="off" title="Full-text search over this family's messages. Enter: next hit, Shift+Enter: previous, Esc: clear">
-      <span class="tv-count" id="tvHits"></span>
+      <span class="tv-count toggle" id="tvHits" role="button" tabindex="0" title="Show or hide the hit list" hidden></span>
       <span class="tv-hint">drag: pan · wheel: zoom · T / Esc: close</span>
       <button class="btn" id="tvZoomOut" title="Zoom out">−</button>
       <button class="btn" id="tvZoomIn" title="Zoom in">+</button>
@@ -1461,8 +1466,12 @@ async function loadCardMsgs(c) {
 
 // ---- find in tree: full-text search over the family (GET /api/search?family=); hit cards light up, the
 // hit list opens the card at the hit. Enter / Shift+Enter walk the hits, Esc clears, "/" focuses the box.
-tree.find = { q: '', hits: [], by: {}, idx: -1, timer: null, seq: 0 };
-function treeFindReset() { tree.find = { q: '', hits: [], by: {}, idx: -1, timer: null, seq: 0 }; $('#tvSearch').value = ''; $('#tvHits').textContent = ''; $('#tvResults').hidden = true; }
+// find.open: the hit list is shown (typing opens it, choosing a hit folds it, the count toggles it).
+tree.find = { q: '', hits: [], by: {}, idx: -1, timer: null, seq: 0, open: true };
+function treeFindReset() { tree.find = { q: '', hits: [], by: {}, idx: -1, timer: null, seq: 0, open: true }; $('#tvSearch').value = ''; $('#tvHits').textContent = ''; $('#tvHits').hidden = true; $('#tvResults').hidden = true; }
+function treeFindFold(open) { tree.find.open = open; renderFind(); }
+$('#tvHits').onclick = () => treeFindFold(!tree.find.open);
+$('#tvHits').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); treeFindFold(!tree.find.open); } });
 function treeFindWords() { return tree.find.q.split(/\s+/).map(w => w.replace(/^"|"$/g, '').replace(/\*$/, '')).filter(Boolean); }
 $('#tvSearch').oninput = () => { clearTimeout(tree.find.timer); tree.find.timer = setTimeout(treeFind, 250); };
 $('#tvSearch').addEventListener('keydown', e => {
@@ -1471,7 +1480,7 @@ $('#tvSearch').addEventListener('keydown', e => {
 });
 async function treeFind() {
   const f = tree.find, q = $('#tvSearch').value.trim(), my = ++f.seq;
-  f.q = q; f.idx = -1;
+  f.q = q; f.idx = -1; f.open = true;
   if (!q) { f.hits = []; f.by = {}; renderFind(); return; }
   let hits = [];
   try { hits = await (await fetch(`/api/search?q=${encodeURIComponent(q)}&family=${encodeURIComponent(tree.root)}&limit=100`)).json(); } catch (e) {}
@@ -1484,14 +1493,18 @@ async function treeFind() {
 function renderFind() {
   const f = tree.find, box = $('#tvResults');
   for (const [id, c] of Object.entries(tree.cards)) if (tree.nodes[id]) fillCard(c, tree.nodes[id]);   // badge, light up, fade
-  $('#tvHits').textContent = f.q ? `${f.hits.length} hit${f.hits.length === 1 ? '' : 's'}` : '';
-  box.hidden = !f.q;
-  if (!f.q) return;
-  box.innerHTML = f.hits.length ? f.hits.map((h, i) => `<div class="hit${i === f.idx ? ' cur' : ''}" data-i="${i}">
+  const n = f.hits.length, count = `${n} hit${n === 1 ? '' : 's'}`, pos = f.idx >= 0 ? ` ${f.idx + 1}/${n}` : '';
+  $('#tvHits').hidden = !f.q;
+  $('#tvHits').textContent = f.q ? `${count}${pos} ${f.open ? '▴' : '▾'}` : '';
+  $('#tvHits').classList.toggle('open', !!f.q && f.open);
+  box.hidden = !f.q || !f.open;
+  if (box.hidden) return;
+  box.innerHTML = `<div class="fold"><span>${esc(count)}${pos ? ' · at ' + (f.idx + 1) : ''}</span><a data-a="fold">hide list ▴</a></div>` + (n ? f.hits.map((h, i) => `<div class="hit${i === f.idx ? ' cur' : ''}" data-i="${i}">
       <div class="t"><span>${h.role === 'human' ? 'you' : h.role === 'command' ? 'command' : esc(h.kind)}</span><b title="${esc(tree.nodes[h.session_id].title)}">${esc(tree.nodes[h.session_id].title)}</b></div>
       <div class="s">${esc(h.snippet).replace(/\[([^\]]*)\]/g, '<mark class="find">$1</mark>')}</div></div>`).join('')
-    : '<div class="none">no message in this family matches</div>';
-  box.querySelectorAll('.hit').forEach(d => d.onclick = () => treeFindGo(+d.dataset.i));
+    : '<div class="none">no message in this family matches</div>');
+  box.querySelector('[data-a=fold]').onclick = () => treeFindFold(false);
+  box.querySelectorAll('.hit').forEach(d => d.onclick = () => { treeFindGo(+d.dataset.i); treeFindFold(false); });
   const cur = box.querySelector('.hit.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
 }
 function treeFindStep(d) { const n = tree.find.hits.length; if (n) treeFindGo((tree.find.idx + d + n) % n); }

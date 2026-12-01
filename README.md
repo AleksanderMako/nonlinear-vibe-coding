@@ -143,7 +143,9 @@ from is highlighted (**◉ current**). The layout is d3's tree layout
   from). Cards with hits light up with a hit count and the rest fade; the list
   under the bar shows each hit with its card and a snippet. Click a hit, or
   press **Enter** / **Shift+Enter** to walk them: the card is centred and
-  expanded at that message, with the words marked. **Esc** clears.
+  expanded at that message, with the words marked. Choosing a hit folds the
+  list away so the tree is clear; the hit count in the bar reopens or hides
+  it, and the highlights stay until **Esc** clears the search.
 - **Open** shows that session on the main screen and the sidebar at its level
   (like clicking it in the sidebar; counts as opening it).
 - **Expand** shows the last four messages of the card (a fork's own messages,

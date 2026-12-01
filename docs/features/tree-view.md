@@ -45,6 +45,8 @@ demand and replaces the main screen until closed.
     hit count, the others fade; a hit list under the bar shows card and
     snippet. A hit (click, or Enter / Shift+Enter to walk them) centres the
     card and expands it at that message, with the search words marked.
+    Choosing a hit folds the list; the hit count in the bar toggles it; the
+    card highlights stay until the search is cleared.
   - Fork from a card: highlight text in the card's expanded messages and fork
     from there, like in the thread panel; the new node appears in the tree
     without a reload.
