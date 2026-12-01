@@ -202,9 +202,11 @@ CHECKs; JSON only for open-ended payloads, always `CHECK (json_valid(...))`.
 **M** marks a mirror table and **A** an app table.
 
 ### 4.1 Machine and ingestion bookkeeping
-- **machine** (M): the computer and OS account whose `~/.claude` is mirrored
-  (hostname, user, uid, home, `/private/tmp/claude-<uid>`). Usually one row, but
-  it lets two machines' data coexist.
+- **machine** (M): the OS account whose `~/.claude` is mirrored, identified by
+  (os_user, home_dir); hostname and uid are recorded, and the hostname is refreshed
+  when it changes (macOS's `gethostname()` follows the network, so it is no identity:
+  migration 0005 merged the rows that split on it). Usually one row, but it lets two
+  machines' data coexist.
 - **source_file** (M): every file the ingester reads, of any kind (transcript,
   subagent transcript and meta, sessions-index, history, settings, instructions,
   process lock, paste, image, legacy app files). It stores the stat fingerprint

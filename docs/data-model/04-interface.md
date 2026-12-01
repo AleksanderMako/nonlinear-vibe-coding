@@ -238,7 +238,8 @@ Tests: `.venv/bin/python -m pytest tests`.
   scan follows in every case. The app always starts; `forks migrate` behaves the same.
   What happened is in `GET /api/health` → `recovery` / `startup`.
 - `PRAGMA user_version` is the number of the latest applied migration (currently 4:
-  `0001.baseline`, `0002.command-titles`, `0003.last-interacted`, `0004.prompt-ordering`).
+  `0001.baseline`, `0002.command-titles`, `0003.last-interacted`, `0004.prompt-ordering`,
+  `0005.machine-identity`).
 
 ---
 

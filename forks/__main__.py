@@ -87,7 +87,7 @@ def cmd_purge(args):
             with db.write(conn):
                 for r in rows:
                     conn.execute("DELETE FROM source_file WHERE file_id = ?", (r["file_id"],))
-            conn.execute("PRAGMA incremental_vacuum")
+            conn.execute("PRAGMA incremental_vacuum").fetchall()  # steps once per freed page
 
 
 def cmd_paths(args):

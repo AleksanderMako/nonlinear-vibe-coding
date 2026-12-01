@@ -16,14 +16,19 @@ HASH_WINDOW = 4096
 
 
 def machine_id(conn):
-    host, user = socket.gethostname(), getpass.getuser()
-    mid = db.one(conn, "SELECT machine_id FROM machine WHERE hostname = ? AND os_user = ?", host, user)
-    if mid is None:
+    """The row for this OS account: looked up by (os_user, home_dir). The hostname is informational
+    and refreshed when it changes (macOS's gethostname() follows the network), never an identity."""
+    host, user, home = socket.gethostname(), getpass.getuser(), os.path.expanduser("~")
+    row = conn.execute("SELECT machine_id, hostname FROM machine WHERE os_user = ? AND home_dir = ?", (user, home)).fetchone()
+    if row is None:
         with db.write(conn):
             conn.execute("""INSERT INTO machine (hostname, os_user, uid, home_dir) VALUES (?, ?, ?, ?)
-                            ON CONFLICT DO NOTHING""", (host, user, os.getuid(), os.path.expanduser("~")))
-        mid = db.one(conn, "SELECT machine_id FROM machine WHERE hostname = ? AND os_user = ?", host, user)
-    return mid
+                            ON CONFLICT DO NOTHING""", (host, user, os.getuid(), home))
+        row = conn.execute("SELECT machine_id, hostname FROM machine WHERE os_user = ? AND home_dir = ?", (user, home)).fetchone()
+    elif row["hostname"] != host:
+        with db.write(conn):
+            conn.execute("UPDATE machine SET hostname = ? WHERE machine_id = ?", (host, row["machine_id"]))
+    return row["machine_id"]
 
 
 def _head_hash(f, length):

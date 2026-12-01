@@ -8,8 +8,9 @@ from . import config
 MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations")
 
 
-def migrate(path=None):
-    """Apply pending migrations; returns the ids applied."""
+def migrate(path=None, upto=None):
+    """Apply pending migrations (only those with id <= upto when given); returns the ids applied.
+    Pages a data migration freed go back to the OS afterwards (auto_vacuum is INCREMENTAL)."""
     path = path or config.db_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     # auto_vacuum only takes effect on an empty file, before the first table; WAL is persistent.
@@ -27,9 +28,18 @@ def migrate(path=None):
         backend = get_backend("sqlite:///" + path)
         try:
             migrations = read_migrations(MIGRATIONS_DIR)
+            if upto:
+                migrations = migrations.filter(lambda m: m.id <= upto)
             with backend.lock():
                 pending = backend.to_apply(migrations)
                 backend.apply_migrations(pending)
-            return [m.id for m in pending]
+            applied = [m.id for m in pending]
         finally:
             backend.connection.close()  # yoyo has its own connection: close it before the app connects
+    if applied:
+        c = sqlite3.connect(path)
+        try:
+            c.execute("PRAGMA incremental_vacuum").fetchall()  # steps once per freed page: must be drained
+        finally:
+            c.close()
+    return applied
