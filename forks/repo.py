@@ -351,11 +351,20 @@ def fts_query(q):
     return " ".join(parts)
 
 
-def search(conn, q, limit=50):
+def search(conn, q, limit=50, family=None):
+    """Full-text hits, best first. family: a session id; only hits in its fork family (the root
+    and every fork below it). A fork's inherited prefix is never a hit, so a message is found
+    once, under the session that owns it."""
     fq = fts_query(q)
     if not fq:
         return []
-    rows = conn.execute("""
+    scope, args = "", [fq]
+    if family:
+        root = db.one(conn, "SELECT root_session_id FROM v_fork_lineage WHERE session_id = ?", family) or family
+        scope = """AND e.session_id IN (SELECT s.session_id FROM session s LEFT JOIN v_fork_lineage fl ON fl.session_id = s.session_id
+                                         WHERE coalesce(fl.root_session_id, s.session_id) = ?)"""
+        args.append(root)
+    rows = conn.execute(f"""
         SELECT e.session_id, e.native_id, e.seq, e.role, e.timestamp, d.kind,
                snippet(search_fts, 0, '[', ']', '…', 12) AS hit, t.title
         FROM search_fts
@@ -363,8 +372,8 @@ def search(conn, q, limit=50):
         JOIN content_block b ON b.block_id = search_fts.rowid
         JOIN v_main_entry e ON e.entry_id = b.entry_id
         LEFT JOIN v_session_title t ON t.session_id = e.session_id
-        WHERE search_fts MATCH ? AND e.inherited = 0
-        ORDER BY rank LIMIT ?""", (fq, int(limit))).fetchall()
+        WHERE search_fts MATCH ? AND e.inherited = 0 {scope}
+        ORDER BY rank LIMIT ?""", (*args, int(limit))).fetchall()
     return [{"session_id": r["session_id"], "uuid": r["native_id"], "line": r["seq"], "role": r["role"],
              "ts": r["timestamp"], "kind": r["kind"], "snippet": r["hit"], "title": present.clean_title(r["title"])}
             for r in rows]

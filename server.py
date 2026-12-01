@@ -140,7 +140,10 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.send_json({"error": "not found"}, 404)
                 return self.send_bytes(bytes(row["content"]), row["media_type"], cache="max-age=31536000, immutable")
             if u.path == "/api/search":
-                return self.send_json(repo.search(conn, q.get("q", [""])[0], int(q.get("limit", ["50"])[0])))
+                family = q.get("family", [""])[0] or None
+                if family and not paths.UUID_RE.match(family):
+                    raise actions.BadRequest("family must be a session id")
+                return self.send_json(repo.search(conn, q.get("q", [""])[0], int(q.get("limit", ["50"])[0]), family=family))
             if u.path == "/api/health":
                 h = repo.health(conn, full=q.get("full", ["0"])[0] in ("1", "true"))
                 h["instance_id"] = SERVICE.instance.instance_id if SERVICE and SERVICE.instance else None

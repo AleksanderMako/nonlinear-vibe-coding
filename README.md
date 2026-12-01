@@ -138,6 +138,12 @@ from is highlighted (**◉ current**). The layout is d3's tree layout
   last reply, the message count, for forks the highlighted passage they were
   forked from and the cut line, a preview of the last message, **● running**
   while a run is active and **✗ failed** when the last run failed.
+- **Find in tree** (the box in the bar, key **/**): full-text search over every
+  message of the family (prompts, replies, thinking, the passages forks were made
+  from). Cards with hits light up with a hit count and the rest fade; the list
+  under the bar shows each hit with its card and a snippet. Click a hit, or
+  press **Enter** / **Shift+Enter** to walk them: the card is centred and
+  expanded at that message, with the words marked. **Esc** clears.
 - **Open** shows that session on the main screen and the sidebar at its level
   (like clicking it in the sidebar; counts as opening it).
 - **Expand** shows the last four messages of the card (a fork's own messages,

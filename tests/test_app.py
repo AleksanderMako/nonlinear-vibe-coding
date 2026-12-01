@@ -100,6 +100,15 @@ def test_search_once_not_per_copy(scanned):
     assert [h["session_id"] for h in repo.search(scanned, "aardvark")] == [B, B][:len(repo.search(scanned, "aardvark"))]
 
 
+def test_search_family(scanned):
+    """family= keeps the hits of one fork family: asked from a fork, the root's hit is still found."""
+    from forks import repo
+    assert {h["session_id"] for h in repo.search(scanned, "zebra", family=C)} == {A}
+    assert repo.search(scanned, "zebra", family=A) == repo.search(scanned, "zebra", family=B)
+    assert repo.search(scanned, "zebra", family="99999999-9999-4999-8999-999999999999") == []
+    assert repo.search(scanned, "aardvark", family=B) == repo.search(scanned, "aardvark")
+
+
 def test_costs_and_health(scanned):
     from forks import repo
     c = repo.costs(scanned, A)

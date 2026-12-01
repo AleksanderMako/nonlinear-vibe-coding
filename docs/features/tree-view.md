@@ -40,6 +40,11 @@ demand and replaces the main screen until closed.
     continue composer. The reply appears on the card when it arrives, and the
     card shows the running indicator meanwhile. Sending on several cards at
     once must work, one active run per session as today (409 on a second one).
+  - Find in tree: a search box in the bar runs the full-text search scoped to
+    the family (`GET /api/search?family=`). Cards with hits light up with a
+    hit count, the others fade; a hit list under the bar shows card and
+    snippet. A hit (click, or Enter / Shift+Enter to walk them) centres the
+    card and expands it at that message, with the search words marked.
   - Fork from a card: highlight text in the card's expanded messages and fork
     from there, like in the thread panel; the new node appears in the tree
     without a reload.
@@ -73,6 +78,8 @@ demand and replaces the main screen until closed.
 8. Open from a card: main screen shows that session, sidebar at its level.
 9. Keyboard shortcut and README documented; `04-interface.md` documents the
    endpoint; test suite passes; health `ok`.
+10. Find in tree: a word from the middle of a long thread lights up only that
+    card; choosing the hit opens the card at that message, not at its end.
 
 ## Deviations (implementation)
 

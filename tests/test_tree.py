@@ -96,6 +96,9 @@ def test_http_tree(env, monkeypatch):
         check_family(t1, sessions)
         assert {n["id"] for n in t1["nodes"]} == {s["id"] for s in sessions if s["rootSessionId"] == A}
         assert get("/api/tree")[0] == 400
+        st, hits = get("/api/search?q=zebra&family=" + C)      # the tree's find box: scoped to the family
+        assert st == 200 and hits and {h["session_id"] for h in hits} == {A}
+        assert get("/api/search?q=zebra&family=nope")[0] == 400
         assert get("/api/tree?id=nope")[0] == 404
         assert get("/api/tree?id=99999999-9999-4999-8999-999999999999")[0] == 404
     finally:

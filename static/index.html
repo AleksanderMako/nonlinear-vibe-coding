@@ -233,6 +233,23 @@
   .tv-bar .tv-count, .tv-bar .tv-hint { font: 11px "Share Tech Mono", monospace; color: var(--muted); white-space: nowrap; flex: none; }
   .tv-bar .tv-count { color: var(--acid); }
   .tv-bar .btn { padding: 4px 10px; font-size: 11px; flex: none; }
+  .tv-bar input { width: 210px; padding: 5px 9px; border: 1px solid var(--border); background: var(--bg); color: var(--text); outline: none; font: 12px "Share Tech Mono", monospace; clip-path: var(--cut); flex: none; }
+  .tv-bar input:focus { border-color: var(--acid); box-shadow: inset 0 0 12px rgba(198,255,0,.15); }
+  /* find in tree: the hit list under the bar; hit cards light up, the rest fade */
+  .tv-results { position: absolute; right: 16px; top: 50px; z-index: 3; width: 480px; max-width: calc(100% - 32px); max-height: 55%; overflow-y: auto; background: rgba(11,14,23,.96); border: 1px solid rgba(198,255,0,.5); clip-path: var(--cut); padding: 6px 0; font-size: 12.5px; }
+  .tv-results .hit { padding: 6px 12px; cursor: pointer; border-left: 3px solid transparent; }
+  .tv-results .hit:hover, .tv-results .hit.cur { background: rgba(198,255,0,.1); border-left-color: var(--acid); }
+  .tv-results .hit .t { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); display: flex; gap: 8px; min-width: 0; }
+  .tv-results .hit .t b { color: var(--cyan); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .tv-results .hit .s { color: var(--text); opacity: .9; word-break: break-word; }
+  .tv-results .none { padding: 8px 12px; color: var(--muted); font: 11px "Share Tech Mono", monospace; }
+  mark.find { background: var(--acid); color: #000; padding: 0 1px; }
+  .tcard.hit { border-color: var(--acid); box-shadow: 0 0 0 1px var(--acid), 0 0 22px rgba(198,255,0,.35); }
+  .tcard.dim { opacity: .35; }
+  .tcard.dim:hover { opacity: 1; }
+  .tcard .tc-flag.hit { background: var(--acid); }
+  .tcard .tmsgs .msg.hit { box-shadow: inset 3px 0 0 var(--acid); }
+  .tcard .tc-exp .hint a { color: var(--acid); cursor: pointer; }
   .tv-stage { flex: 1; position: relative; overflow: hidden; cursor: grab; touch-action: none; }
   .tv-stage:active { cursor: grabbing; }
   .tv-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
@@ -498,6 +515,8 @@
       <b class="tv-title">// Tree</b>
       <span class="tv-name" id="tvName"></span>
       <span class="tv-count" id="tvCount"></span>
+      <input id="tvSearch" placeholder="Find in tree… ( / )" autocomplete="off" title="Full-text search over this family's messages. Enter: next hit, Shift+Enter: previous, Esc: clear">
+      <span class="tv-count" id="tvHits"></span>
       <span class="tv-hint">drag: pan · wheel: zoom · T / Esc: close</span>
       <button class="btn" id="tvZoomOut" title="Zoom out">−</button>
       <button class="btn" id="tvZoomIn" title="Zoom in">+</button>
@@ -505,6 +524,7 @@
       <button class="btn" id="tvFocus" title="Center the current session at 100% (C)">Current</button>
       <button class="btn primary" id="tvClose" title="Back to the previous screen (T or Esc)">Close ×</button>
     </div>
+    <div class="tv-results" id="tvResults" hidden></div>
     <div class="tv-stage" id="tvStage">
       <div class="tv-world" id="tvWorld"><svg class="tv-links" id="tvLinks"></svg><div id="tvCards"></div></div>
     </div>
@@ -696,6 +716,7 @@ document.addEventListener('keydown', e => {
     if (k === 't' || k === 'escape') { e.preventDefault(); closeTree(); }
     else if (k === 'f') treeFit(); else if (k === 'c') treeFocus(tree.current);
     else if (k === '+' || k === '=') treeZoomBy(1.25); else if (k === '-') treeZoomBy(0.8);
+    else if (k === '/') { e.preventDefault(); $('#tvSearch').focus(); }
     return;
   }
   if (e.key.toLowerCase() === 't' && state.current && !e.shiftKey) { e.preventDefault(); openTree(); return; }
@@ -1177,6 +1198,7 @@ async function openTree(id) {
   const t = $('#transcript'), tb = $('#forkPanel .body:not([style*="none"])');
   tree.saved = { scroll: t.scrollTop, panelScroll: tb ? tb.scrollTop : null, panelEl: tb };
   tree.open = true; tree.main = id; tree.current = (state.thread && id === (state.current && state.current.id)) ? state.thread : id; tree.fitted = false; tree.cards = {}; tree.nodes = {}; tree.order = [];
+  treeFindReset();
   $('#tvCards').innerHTML = ''; $('#tvLinks').innerHTML = ''; $('#tvName').textContent = 'loading…'; $('#tvCount').textContent = '';
   fab.style.display = 'none';
   $('#app').classList.add('treeing');
@@ -1188,7 +1210,7 @@ function closeTree(opts = {}) {
   if (!tree.open) return;
   tree.open = false; clearInterval(tree.poll); tree.poll = null; fab.style.display = 'none';
   $('#app').classList.remove('treeing');
-  $('#tvCards').innerHTML = ''; tree.cards = {};
+  $('#tvCards').innerHTML = ''; tree.cards = {}; treeFindReset();
   if (opts.restore === false) return;
   // previous main screen: same session, same scroll; pick up what was sent from the tree meanwhile
   const sv = tree.saved || {};
@@ -1291,7 +1313,10 @@ function fillCard(c, n) {
   el.dataset.lastRunStatus = n.last_run_status || '';
   el.dataset.effectiveLastInteractedAt = n.effective_last_interacted_at ?? '';
   const when = n.last_interacted_at ?? n.effective_last_interacted_at;
-  const flags = (n.id === tree.current ? `<span class="tc-flag cur" title="${tree.current === tree.main ? 'the session open on the main screen' : 'the thread open in the thread panel'}">◉ current</span>` : '')
+  const hits = (tree.find.by[n.id] || []).length;
+  el.classList.toggle('hit', hits > 0); el.classList.toggle('dim', !!tree.find.q && !hits);
+  const flags = (hits ? `<span class="tc-flag hit" title="messages matching the search">${hits} hit${hits === 1 ? '' : 's'}</span>` : '')
+    + (n.id === tree.current ? `<span class="tc-flag cur" title="${tree.current === tree.main ? 'the session open on the main screen' : 'the thread open in the thread panel'}">◉ current</span>` : '')
     + (n.id === tree.main && tree.main !== tree.current ? '<span class="tc-flag main" title="the session open on the main screen (the current node is the thread open beside it)">▣ main</span>' : '')
     + (n.running ? '<span class="tc-flag run" title="a run is active">● running</span>' : '')
     + (n.last_run_failed ? `<span class="tc-flag fail" title="last run: ${esc(n.last_run_status)}">✗ failed</span>` : '');
@@ -1401,15 +1426,25 @@ async function loadCardMsgs(c) {
   if (!c.expanded) { treeLayout(); return; }
   const box = c.el.querySelector('.tmsgs'), all = t.messages || [];
   const keep = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  const from = Math.max(0, all.length - TREE.expandMsgs);
-  c.el.querySelector('.tc-exp .hint').textContent = all.length
-    ? `last ${all.length - from} of ${all.length} message${all.length === 1 ? '' : 's'}${t.fork && t.fork.source ? ' after the fork' : ''} · highlight text to fork · Open for the full transcript`
-    : 'no messages of its own yet';
+  // the last few messages; or, opened at a search hit (c.at = its line), a window starting one message before it
+  let from = Math.max(0, all.length - TREE.expandMsgs), to = all.length;
+  if (c.at != null) {
+    let i = all.findIndex(m => m.line >= c.at); if (i < 0) i = all.length - 1;
+    from = Math.max(0, i - 1); to = Math.min(all.length, from + TREE.expandMsgs);
+  }
+  const after = t.fork && t.fork.source ? ' after the fork' : '';
+  const hint = c.el.querySelector('.tc-exp .hint');
+  hint.innerHTML = !all.length ? 'no messages of its own yet'
+    : c.at != null ? `messages ${from + 1}–${to} of ${all.length}${after}, at the hit · <a data-a="latest">show the latest</a> · Open for the full transcript`
+    : `last ${all.length - from} of ${all.length} message${all.length === 1 ? '' : 's'}${after} · highlight text to fork · Open for the full transcript`;
+  const latest = hint.querySelector('[data-a=latest]'); if (latest) latest.onclick = () => { c.at = null; loadCardMsgs(c); };
+  const hitLines = new Set((tree.find.by[c.id] || []).map(h => h.line)), words = treeFindWords();
   box.innerHTML = '';
-  all.slice(from).forEach((m, i) => {
+  all.slice(from, to).forEach((m, i) => {
     const d = renderMessage(m, { stripPreamble: from + i === 0 && !!(t.fork && t.fork.source) });
     (t.forks || []).filter(f => f.line === m.line).forEach((f, k) => anchorSelection(d, f, k + 1));
     d.querySelectorAll('mark.anchor').forEach(mk => { mk.onclick = e => { e.stopPropagation(); treeFocus(mk.dataset.fork); }; });
+    if (hitLines.has(m.line)) { d.classList.add('hit'); markWords(d, words); }
     box.appendChild(d);
   });
   // the question just sent shows at once, until the transcript has it (Claude Code writes it when the run starts)
@@ -1419,8 +1454,67 @@ async function loadCardMsgs(c) {
     const d = renderMessage({ role: 'user', line: -1, uuid: '', ts: new Date(c.sentAt).toISOString(), blocks: [{ type: 'text', text: c.pendingQ.text + (c.pendingQ.images ? `\n\n_(${c.pendingQ.images} image${c.pendingQ.images === 1 ? '' : 's'})_` : '') }] });
     d.classList.add('pending'); d.querySelector('.role span').textContent = 'You · sent'; box.appendChild(d);
   } else if (has) c.pendingQ = null;
-  if (keep || c.pendingQ) box.scrollTop = box.scrollHeight;
+  if (c.at != null) { const h = box.querySelector('.msg.hit') || box.children[Math.min(1, box.children.length - 1)]; if (h) box.scrollTop = h.offsetTop - box.offsetTop; }
+  else if (keep || c.pendingQ) box.scrollTop = box.scrollHeight;
   treeLayout();
+}
+
+// ---- find in tree: full-text search over the family (GET /api/search?family=); hit cards light up, the
+// hit list opens the card at the hit. Enter / Shift+Enter walk the hits, Esc clears, "/" focuses the box.
+tree.find = { q: '', hits: [], by: {}, idx: -1, timer: null, seq: 0 };
+function treeFindReset() { tree.find = { q: '', hits: [], by: {}, idx: -1, timer: null, seq: 0 }; $('#tvSearch').value = ''; $('#tvHits').textContent = ''; $('#tvResults').hidden = true; }
+function treeFindWords() { return tree.find.q.split(/\s+/).map(w => w.replace(/^"|"$/g, '').replace(/\*$/, '')).filter(Boolean); }
+$('#tvSearch').oninput = () => { clearTimeout(tree.find.timer); tree.find.timer = setTimeout(treeFind, 250); };
+$('#tvSearch').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); treeFindStep(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); if ($('#tvSearch').value) { $('#tvSearch').value = ''; treeFind(); } else e.target.blur(); }
+});
+async function treeFind() {
+  const f = tree.find, q = $('#tvSearch').value.trim(), my = ++f.seq;
+  f.q = q; f.idx = -1;
+  if (!q) { f.hits = []; f.by = {}; renderFind(); return; }
+  let hits = [];
+  try { hits = await (await fetch(`/api/search?q=${encodeURIComponent(q)}&family=${encodeURIComponent(tree.root)}&limit=100`)).json(); } catch (e) {}
+  if (my !== f.seq || !tree.open) return;
+  f.hits = Array.isArray(hits) ? hits.filter(h => tree.nodes[h.session_id]) : [];
+  f.by = {}; f.hits.forEach(h => (f.by[h.session_id] = f.by[h.session_id] || []).push(h));
+  renderFind();
+  for (const c of Object.values(tree.cards)) if (c.expanded) loadCardMsgs(c);   // re-mark the open cards
+}
+function renderFind() {
+  const f = tree.find, box = $('#tvResults');
+  for (const [id, c] of Object.entries(tree.cards)) if (tree.nodes[id]) fillCard(c, tree.nodes[id]);   // badge, light up, fade
+  $('#tvHits').textContent = f.q ? `${f.hits.length} hit${f.hits.length === 1 ? '' : 's'}` : '';
+  box.hidden = !f.q;
+  if (!f.q) return;
+  box.innerHTML = f.hits.length ? f.hits.map((h, i) => `<div class="hit${i === f.idx ? ' cur' : ''}" data-i="${i}">
+      <div class="t"><span>${h.role === 'human' ? 'you' : h.role === 'command' ? 'command' : esc(h.kind)}</span><b title="${esc(tree.nodes[h.session_id].title)}">${esc(tree.nodes[h.session_id].title)}</b></div>
+      <div class="s">${esc(h.snippet).replace(/\[([^\]]*)\]/g, '<mark class="find">$1</mark>')}</div></div>`).join('')
+    : '<div class="none">no message in this family matches</div>';
+  box.querySelectorAll('.hit').forEach(d => d.onclick = () => treeFindGo(+d.dataset.i));
+  const cur = box.querySelector('.hit.cur'); if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+function treeFindStep(d) { const n = tree.find.hits.length; if (n) treeFindGo((tree.find.idx + d + n) % n); }
+async function treeFindGo(i) {
+  const f = tree.find, h = f.hits[i]; if (!h) return;
+  f.idx = i; renderFind();
+  const c = tree.cards[h.session_id]; if (!c) return;
+  c.at = h.line;
+  if (c.expanded) await loadCardMsgs(c); else await toggleExpand(c, true);
+  treeFocus(c.id);
+}
+// Wrap the search words in the rendered message (text nodes only, not inside the role line or an existing mark).
+function markWords(el, words) {
+  if (!words.length) return;
+  const re = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
+  while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('.role, mark')) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const parts = n.data.split(re); if (parts.length < 2) continue;
+    const frag = document.createDocumentFragment();
+    parts.forEach((p, k) => { if (!p) return; if (k % 2) { const mk = document.createElement('mark'); mk.className = 'find'; mk.textContent = p; frag.append(mk); } else frag.append(p); });
+    n.replaceWith(frag);
+  }
 }
 
 // Send from a card: the same endpoints as the main composer (root) and the thread follow-up (fork).
@@ -1437,7 +1531,7 @@ async function cardSend(c) {
     return;
   }
   btn.disabled = false;  // stays usable: a second send while running is answered 409 and shown here
-  ta.value = ''; c.sending = true; c.sentAt = Date.now(); c.pendingQ = { text: q, images: body.images.length }; setCardStatus(c, 'Claude is working…', 'work');
+  ta.value = ''; c.at = null; c.sending = true; c.sentAt = Date.now(); c.pendingQ = { text: q, images: body.images.length }; setCardStatus(c, 'Claude is working…', 'work');
   c.el.classList.add('running');
   if (!c.expanded) toggleExpand(c, true); else loadCardMsgs(c);
   loadSessions(); treePoll();
