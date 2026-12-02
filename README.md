@@ -120,6 +120,38 @@ any of this; a `claude -p` child that was mid-reply then finishes on its own and
 next start adopts its row. Replies you opened in Warp or Terminal.app are ordinary interactive
 sessions in those apps and are yours to close.
 
+## Context size and usage
+
+Every session shows how full its context is: a small bar with a percentage
+on the sidebar row, on each tree card, in the main header and at the top of
+the thread panel. It is the size of the context at the session's last reply
+(what Claude Code sent for that call: input plus cached tokens) against the
+model's window, cyan below 60 %, amber from 60 %, magenta from 85 %. A fork
+counts its inherited prefix, since that is what it starts with. The header and
+thread forms add the numbers, the compaction count and the cost Claude Code
+reported; hovering any gauge shows the full picture (when the reply was, which
+model, how many replies the session made itself, tokens read and written).
+
+The number is a lower bound: the prompt you type next and any tool output
+since the last reply are not in it until the model answers. After a compaction
+it drops, so the compaction count says how often the model's memory was
+summarised.
+
+The window per model comes from Claude Code itself: the app reads the model
+table out of the installed `claude` binary (the same table Claude Code uses
+to decide when to compact), and reads it again when the binary is updated.
+Hover a gauge to see which version it came from. Without a readable binary a
+built-in copy of that table serves. To override a window, set
+`context_windows` to a map of model name (or a substring of it) to tokens,
+with `default` for models the table does not know:
+
+```
+curl -X POST localhost:8765/api/settings -H 'Content-Type: application/json' \
+  -d '{"context_windows": {"claude-opus-5-5": 1000000, "default": 200000}}'
+```
+
+`null` goes back to Claude Code's table.
+
 ## Explore as tree
 
 **Explore as tree** in the header of an open session (shortcut: **T**, when
@@ -134,7 +166,7 @@ from is highlighted (**◉ current**). The layout is d3's tree layout
   `+`/`−`, **Fit** (key **F**) shows the whole tree (it fits on open),
   **Current** (key **C**) centres the highlighted card at 100%. Zoomed far out,
   cards show only their title in large type; click one to zoom in on it.
-- **Cards** show the title, time of the last interaction, the model of the
+- **Cards** show the title, time of the last interaction, the context gauge, the model of the
   last reply, the message count, for forks the highlighted passage they were
   forked from and the cut line, a preview of the last message, **● running**
   while a run is active and **✗ failed** when the last run failed.

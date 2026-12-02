@@ -5,7 +5,7 @@ import re
 
 from . import db, present
 from .instance import instance_dead
-from .providers.claude_code import ingest as cc_ingest
+from .providers.claude_code import ingest as cc_ingest, models as cc_models
 
 PERM_TO_UI = {"settings": ""}
 
@@ -66,6 +66,62 @@ def fork_info(conn, session_id):
 
 
 # ------------------------------------------------------------------ Q1 session list
+# ------------------------------------------------------------------ context size and usage (docs/features/context-usage.md)
+DEFAULT_CONTEXT_WINDOW = 200_000
+
+
+def context_window(model, overrides=None, models=None, version=None):
+    """(tokens the model accepts, where that came from). In order: the 'context_windows' setting (exact
+    name, then a substring of it), Claude Code's model table (the installed binary, or the built-in
+    snapshot; cc_models.window_for), the setting's "default", then DEFAULT_CONTEXT_WINDOW."""
+    model = model or ""
+    overrides = overrides if isinstance(overrides, dict) else {}
+    if isinstance(overrides.get(model), int):
+        return overrides[model], "setting"
+    for key, window in overrides.items():
+        if key != "default" and key in model and isinstance(window, int):
+            return window, "setting"
+    if models:
+        w = cc_models.window_for(model, models)
+        if w:
+            return w, "Claude Code " + version if version else "Claude Code"
+    if isinstance(overrides.get("default"), int):
+        return overrides["default"], "setting (default)"
+    return DEFAULT_CONTEXT_WINDOW, "default"
+
+
+def _usage_dict(r, overrides, table):
+    model = r["context_requested_model"] or r["context_model"]
+    tokens = r["context_tokens"]
+    window = source = None
+    if tokens is not None:
+        window, source = context_window(model, overrides, table["models"], table.get("version"))
+        if table.get("source") == "snapshot" and source.startswith("Claude Code"):
+            source += " (built-in table)"
+    return {
+        "context_tokens": tokens, "context_window": window, "context_window_source": source,
+        "context_pct": round(100 * tokens / window) if tokens is not None and window else None,
+        "context_model": model, "context_at": _epoch(r["context_at"]),
+        "compactions": r["compactions"] or 0, "responses": r["responses"] or 0,
+        "input_tokens": r["input_tokens"] or 0, "output_tokens": r["output_tokens"] or 0,
+        "cache_read_tokens": r["cache_read_tokens"] or 0, "cache_write_tokens": r["cache_write_tokens"] or 0,
+        "reported_cost_usd": r["reported_cost_usd"],
+    }
+
+
+def usage(conn, session_id):
+    """Context size at the last reply, its window and percentage, compactions, own token totals and the
+    cost Claude Code reported (v_session_usage). None for an unknown session."""
+    r = conn.execute("SELECT * FROM v_session_usage WHERE session_id = ?", (session_id,)).fetchone()
+    return _usage_dict(r, db.get_setting(conn, "context_windows"), cc_models.table(conn)) if r else None
+
+
+def usages(conn):
+    """{session_id: usage} for every session."""
+    ov, t = db.get_setting(conn, "context_windows"), cc_models.table(conn)
+    return {r["session_id"]: _usage_dict(r, ov, t) for r in conn.execute("SELECT * FROM v_session_usage")}
+
+
 def list_sessions(conn):
     rows = conn.execute("""
         SELECT l.*, sf.path, sf.size_bytes, sf.mtime_ns, x.last_interacted_at, x.effective_last_interacted_at
@@ -78,6 +134,7 @@ def list_sessions(conn):
         WHERE s.session_id IN (SELECT session_id FROM fork UNION SELECT session_id FROM app_prompt
                                UNION SELECT session_id FROM session_pref)""")}
     first = {r[0]: r[1] for r in conn.execute("SELECT session_id, first_prompt FROM v_session_title")}
+    use = usages(conn)
     out = []
     for r in rows:
         fork = forks.get(r["session_id"])
@@ -97,6 +154,7 @@ def list_sessions(conn):
             "openInCli": bool(r["open_in_cli"]),
             "last_interacted_at": _epoch(r["last_interacted_at"]),
             "effective_last_interacted_at": _epoch(r["effective_last_interacted_at"]),
+            "usage": use.get(r["session_id"]),
         })
     # Most recently prompted first, a parent where its most recently prompted descendant would be
     # (feature: last-interacted ordering); ties (and unknowns, last) by mtime. Opening a session
@@ -278,6 +336,7 @@ def breadcrumbs(conn, session_id):
 def session_view(conn, session_id):
     data = {"id": session_id, "meta": session_meta(conn, session_id), "messages": messages(conn, session_id)}
     data["path"] = cc_ingest.session_file_path(conn, session_id)
+    data["usage"] = usage(conn, session_id)
     data.update(activity(conn, session_id))
     data["forks"] = chips(conn, session_id)
     data["transcriptStatus"] = db.one(conn, """SELECT coalesce(sf.status, 'pending') FROM session s
@@ -294,7 +353,7 @@ def thread_view(conn, session_id):
         f = {"id": session_id, "root": True, "source": None, "line": -1, "selection": "", "question": "",
              "path": cc_ingest.session_file_path(conn, session_id), "cwd": m["cwd"], "model": None, "perm": ""}
     msgs = messages(conn, session_id, own_only=bool(f.get("source")))
-    data = {"fork": f, "messages": msgs, "forks": chips(conn, session_id),
+    data = {"fork": f, "messages": msgs, "forks": chips(conn, session_id), "usage": usage(conn, session_id),
             "crumbs": [{"id": c["session_id"], "title": present.short_title(c["title"])} for c in breadcrumbs(conn, session_id)]}
     data.update(activity(conn, session_id))
     return data
@@ -504,6 +563,7 @@ def tree(conn, session_id):
         LEFT JOIN v_session_effective x ON x.session_id = l.session_id
         LEFT JOIN v_session_title t ON t.session_id = l.session_id
         WHERE l.session_id IN ({marks})""", ids)}
+    use = usages(conn)
     nodes = {}
     for sid in ids:
         r = rows.get(sid)
@@ -538,6 +598,7 @@ def tree(conn, session_id):
             "last_run_failed": bool(status in FAILED_RUN and not r["running"]),
             "cut_line": r["cut_seq"], "depth": r["depth"] or 0,
             "last_message_at": _epoch(r["last_activity_at"]),
+            "usage": use.get(sid),
         }
     kids = {}
     for n in nodes.values():

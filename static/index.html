@@ -51,7 +51,8 @@
   .item.active::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--magenta); box-shadow: var(--glow-m); }
   .item .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
   .item .sub { color: var(--muted); font-size: 11px; display: flex; gap: 8px; margin-top: 2px; letter-spacing: .03em; }
-  .item .sub .proj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .sub .proj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+  .item .sub .cnt, .item .sub > span:last-of-type { white-space: nowrap; }
   .badge { font-size: 9px; padding: 1px 6px; background: var(--acid); color: #000; font-weight: 700; letter-spacing: .15em; text-transform: uppercase; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
 
   /* transcript */
@@ -220,6 +221,16 @@
   .main { grid-column: 2; grid-row: 1; }
   .fork { grid-column: 3; grid-row: 1; }
   .main header #treeBtn { flex: none; padding: 4px 12px; font-size: 11px; display: none; }
+  /* context gauge (docs/features/context-usage.md): how full the chat's context is at its last reply */
+  .ctx { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font: 11px "Share Tech Mono", monospace; color: var(--muted); cursor: default; flex: none; }
+  .ctx i { display: inline-block; width: 34px; height: 5px; background: rgba(255,255,255,.07); border: 1px solid var(--border); position: relative; }
+  .ctx i::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--pct); background: var(--cyan); }
+  .ctx b { font-weight: 400; color: var(--cyan); }
+  .ctx.warn i::after { background: var(--amber); } .ctx.warn b { color: var(--amber); }
+  .ctx.hot i::after { background: var(--magenta); box-shadow: 0 0 6px var(--magenta); } .ctx.hot b { color: var(--magenta); }
+  .ctx .x { color: var(--muted); }
+  .main header .m.usage { flex: none; max-width: none; overflow: visible; }
+  .thread-usage { margin: -4px 0 8px; }
   .main header #treeBtn.show { display: inline-block; }
   .treeview { grid-column: 2 / 4; grid-row: 1; z-index: 15; display: none; flex-direction: column; min-width: 0; min-height: 0; position: relative;
     background-color: var(--bg);
@@ -335,6 +346,7 @@
     <header>
       <div class="t" id="title">Pick a session</div>
       <div class="m" id="meta"></div>
+      <div class="m usage" id="usage"></div>
       <button class="btn" id="treeBtn" title="Explore this conversation family as a tree (shortcut: T)">Explore as tree</button>
     </header>
     <button class="jump" id="jumpTop" title="Jump to first message">↑ Top</button>
@@ -478,6 +490,7 @@
     <!-- mode: existing thread -->
     <div class="body" id="threadMode" style="display:none">
       <div class="crumbs" id="crumbs"></div>
+      <div class="thread-usage" id="threadUsage"></div>
       <div>
         <label>Thread on</label>
         <div class="quote" id="threadQuote"></div>
@@ -574,6 +587,25 @@ const isRoot = s => !parentOf(s);
 const cleanTitle = s => s.title.replace(/^(↳ )+/, '');
 function pathTo(id) { const idx = byId(); const out = []; let cur = idx[id], guard = 0; while (cur && guard++ < 20) { out.unshift(cur); cur = idx[parentOf(cur)]; } return out; }
 
+// ---- context gauge (docs/features/context-usage.md): how full the chat is at its last reply, and the usage behind it.
+function fmtTok(n) { if (n == null) return '—'; if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M'; if (n >= 1e4) return Math.round(n / 1e3) + 'k'; if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k'; return String(n); }
+function ctxLevel(u) { const p = u && u.context_pct; return p == null ? '' : p >= 85 ? 'hot' : p >= 60 ? 'warn' : 'ok'; }
+function usageTitle(u) {
+  if (!u || u.context_tokens == null) return 'no reply with usage data yet';
+  const read = u.input_tokens + u.cache_read_tokens + u.cache_write_tokens;
+  const lines = [`context: ${fmtTok(u.context_tokens)} of ${fmtTok(u.context_window)} tokens (${u.context_pct}%) at the last reply, ${fmtFull(u.context_at)}${u.context_model ? ', ' + u.context_model : ''}`,
+    `window: ${fmtTok(u.context_window)}${u.context_window_source ? ' from ' + u.context_window_source : ''}`,
+    `compactions: ${u.compactions}`,
+    `own usage: ${u.responses} repl${u.responses === 1 ? 'y' : 'ies'} · ${fmtTok(read)} tokens read (${fmtTok(u.cache_read_tokens)} from cache) · ${fmtTok(u.output_tokens)} written`];
+  if (u.reported_cost_usd != null) lines.push(`cost reported by Claude Code: $${u.reported_cost_usd.toFixed(2)}`);
+  return lines.join('\n');
+}
+function ctxGauge(u, long) {
+  if (!u || u.context_tokens == null) return '';
+  const extra = long ? `<span class="x">${fmtTok(u.context_tokens)}/${fmtTok(u.context_window)}${u.compactions ? ` · ${u.compactions} compaction${u.compactions === 1 ? '' : 's'}` : ''}${u.reported_cost_usd != null ? ` · $${u.reported_cost_usd.toFixed(2)}` : ''}</span>` : '';
+  return `<span class="ctx ${ctxLevel(u)}" title="${esc(usageTitle(u))}"><i style="--pct:${Math.min(100, u.context_pct)}%"></i><b>${u.context_pct}%</b>${extra}</span>`;
+}
+
 function renderList() {
   state.index = null;
   const q = $('#search').value.toLowerCase().trim();
@@ -613,7 +645,7 @@ function renderList() {
     d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}</div>`;
+      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${ctxGauge(s.usage)}</div>`;
     d.onclick = () => { state.navParent = s.id; if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -631,7 +663,7 @@ async function openSession(s) {
   if (state.current && state.current.id !== s.id) state.mainPending = null;
   state.current = s; closeFork(); renderList();
   recordView(s.id, 'main');
-  $('#title').textContent = s.title; $('#meta').textContent = 'loading…'; $('#treeBtn').classList.add('show');
+  $('#title').textContent = s.title; $('#meta').textContent = 'loading…'; $('#usage').innerHTML = ''; $('#treeBtn').classList.add('show');
   const r = await fetch('/api/session?' + sessionQuery(s));
   const data = await r.json();
   if (data.error) { $('#transcript').innerHTML = `<div class="empty err">${esc(data.error)}</div>`; return; }
@@ -651,6 +683,7 @@ function renderTranscript(data) {
   if (data.meta.title) $('#title').textContent = data.meta.title;
   const metaText = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
   $('#meta').textContent = metaText; $('#meta').title = metaText;
+  $('#usage').innerHTML = ctxGauge(data.usage, true);
   state.forks = data.forks || [];
   const t = $('#transcript'); t.innerHTML = '';
   const inheritedCount = data.messages.filter(m => m.inherited).length;
@@ -1035,7 +1068,7 @@ function openThread(id, push) {
   if (!push || !(state.threadStack || []).length) state.threadStack = [];
   if (push && state.thread && state.thread !== id && !state.threadStack.includes(state.thread)) state.threadStack.push(state.thread);
   state.thread = id; state.threadRendered = ''; state.threadPath = null; state.threadForks = [];
-  $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = ''; $('#crumbs').innerHTML = '';
+  $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = ''; $('#crumbs').innerHTML = ''; $('#threadUsage').innerHTML = '';
   const f = state.forks.find(x => x.id === id);
   if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); $('#threadPerm').value = f.perm || $('#perm').value; }
   document.querySelectorAll('#transcript .chip, #transcript mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
@@ -1063,6 +1096,7 @@ async function pollThread() {
   state.threadPath = t.fork.path; state.threadForks = t.forks || [];
   state.threadIndex = state.threadIndex || {}; state.threadIndex[t.fork.id] = t.fork; (t.forks || []).forEach(c => state.threadIndex[c.id] = c);
   if (!state.threadQuoteSet || state.threadQuoteSet !== id) { $('#threadQuote').textContent = t.fork.selection || t.fork.question || ''; state.threadQuoteSet = id; renderCrumbs(t.fork); }
+  $('#threadUsage').innerHTML = ctxGauge(t.usage, true);
   const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length + '|' + (t.forks || []).map(f => f.id).join(',');
   const box = $('#threadMsgs');
   if (key !== state.threadRendered) {
@@ -1330,7 +1364,7 @@ function fillCard(c, n) {
     <div class="tc-head"><span class="tc-kind">${kind}</span><span class="tc-flags">${flags}</span></div>
     <div class="tc-title" title="${esc(n.title)}">${esc(n.title)}</div>
     <div class="tc-meta" title="last interacted: ${esc(fmtFull(n.last_interacted_at))}\neffective (incl. forks): ${esc(fmtFull(n.effective_last_interacted_at))}">
-      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span></div>
+      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${ctxGauge(n.usage)}</div>
     ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
     ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
   el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';

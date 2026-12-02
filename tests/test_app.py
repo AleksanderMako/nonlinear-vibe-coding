@@ -109,6 +109,50 @@ def test_search_family(scanned):
     assert repo.search(scanned, "aardvark", family=B) == repo.search(scanned, "aardvark")
 
 
+def test_usage(scanned, env):
+    """Context size = tokens of the last main-thread reply; totals are the session's own replies."""
+    import json
+    from forks import db, repo
+    from forks.providers.claude_code import ingest, models as cc_models
+    lst = {s["id"]: s for s in repo.list_sessions(scanned)}
+    u = lst[A]["usage"]
+    # tests/bin/claude is a script without a model table, so the window comes from the built-in snapshot
+    assert u["context_tokens"] == 10 + 1000 + 100 and u["context_window"] == 1_000_000 and u["context_pct"] == 0
+    assert u["context_window_source"] == "Claude Code 2.1.326 (built-in table)"
+    assert u["context_model"] == "claude-haiku-5-5" and u["compactions"] == 0 and u["responses"] == 3
+    assert u["output_tokens"] == 907 and u["reported_cost_usd"] == 0.5 and u["context_at"]
+    c = lst[C]["usage"]
+    assert c["responses"] == 1 and c["output_tokens"] == 9        # the copied prefix is not its own usage
+    assert c["context_tokens"] == 1110 and c["reported_cost_usd"] is None
+    assert repo.usage(scanned, A) == u and repo.usage(scanned, "99999999-9999-4999-8999-999999999999") is None
+    assert repo.session_view(scanned, A)["usage"] == u and repo.thread_view(scanned, C)["usage"] == c
+    assert {n["id"]: n["usage"] for n in repo.tree(scanned, A)["nodes"]}[C] == c
+    # the window: the 'context_windows' setting first, then Claude Code's table, then the setting's default
+    db.set_setting(scanned, "context_windows", {"claude-haiku-5-5": 2220, "default": 1000})
+    assert repo.usage(scanned, A)["context_pct"] == 50 and repo.usage(scanned, A)["context_window_source"] == "setting"
+    db.set_setting(scanned, "context_windows", {"haiku": 1110})
+    assert repo.usage(scanned, A)["context_pct"] == 100
+    db.set_setting(scanned, "context_windows", {"default": 1000})
+    assert repo.usage(scanned, A)["context_window"] == 1_000_000        # known to Claude Code: the default does not apply
+    assert repo.context_window("mystery-model", {"default": 1000}, cc_models.SNAPSHOT) == (1000, "setting (default)")
+    assert repo.context_window("mystery-model", None, cc_models.SNAPSHOT) == (200_000, "default")
+    db.set_setting(scanned, "context_windows", {"default": "nonsense"})
+    assert repo.usage(scanned, A)["context_window"] == 1_000_000
+    db.set_setting(scanned, "context_windows", None)
+    # a compaction boundary is counted; a failed reply does not set the context size
+    with open(env.path(A), "a") as f:
+        f.write(json.dumps({"type": "system", "subtype": "compact_boundary", "uuid": "cb-1", "parentUuid": "a2",
+                            "timestamp": "2026-11-01T11:00:00.000Z", "sessionId": A, "content": "Conversation compacted",
+                            "compactMetadata": {"trigger": "auto", "preTokens": 150000, "postTokens": 9000}}) + "\n")
+        f.write(json.dumps({"type": "assistant", "uuid": "a9", "parentUuid": "cb-1", "timestamp": "2026-11-01T11:00:05.000Z",
+                            "sessionId": A, "message": {"id": "msg_err", "role": "assistant", "model": "claude-haiku-5-5",
+                            "content": [{"type": "text", "text": "API Error"}], "usage": {"input_tokens": 0, "output_tokens": 0}},
+                            "isApiErrorMessage": True}) + "\n")
+    ingest.full_scan(scanned)
+    u2 = repo.usage(scanned, A)
+    assert u2["compactions"] == 1 and u2["context_tokens"] == 1110
+
+
 def test_costs_and_health(scanned):
     from forks import repo
     c = repo.costs(scanned, A)

@@ -341,6 +341,7 @@ CHECKs; JSON only for open-ended payloads, always `CHECK (json_valid(...))`.
 | View | Meaning |
 |---|---|
 | `v_fork_lineage` | depth and root of every fork (recursive, cycle-guarded) |
+| `v_session_usage` | context size at the last reply, compactions, own token totals, reported cost (migration 0006, `docs/features/context-usage.md`) |
 | `v_main_entry` | main-thread entries with `line_no`, `byte_offset`, `inherited` |
 | `v_message` | what the transcript/thread panels render (ui_role, model, request id, API error) |
 | `v_session_title` | title candidates and the effective title with its source |

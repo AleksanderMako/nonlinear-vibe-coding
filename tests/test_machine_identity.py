@@ -29,7 +29,9 @@ def test_0005_merges_machines_split_by_hostname(env):
     assert migrate.migrate(upto="0004.prompt-ordering")[-1] == "0004.prompt-ordering"
     c = db.connect()
     ingest.full_scan(c)
-    before = [s["id"] for s in repo.list_sessions(c)]
+    # the list as v_session_list sees it (repo.list_sessions needs the views of later migrations)
+    listed = lambda c: sorted(r[0] for r in c.execute("SELECT session_id FROM v_session_list WHERE title IS NOT NULL AND message_count > 0"))
+    before = listed(c)
     assert len(before) > 3
     n = counts(c, "machine", "source_file", "transcript_line", "entry", "directory", "cc_project", "git_repo")
     files_of = lambda: dict(c.execute("SELECT session_id, file_id FROM session WHERE file_id IS NOT NULL").fetchall())
@@ -60,12 +62,12 @@ def test_0005_merges_machines_split_by_hostname(env):
                      WHERE launch_directory_id IS NOT NULL""")
         c.execute("""INSERT INTO app_instance (instance_id, machine_id, pid, proc_started_at, entrypoint, stopped_at)
                      VALUES (?, 2, 1, 'x', 'test', 'x')""", (str(uuid.uuid4()),))
-    assert repo.list_sessions(c) == []            # the symptom: every session hidden
+    assert listed(c) == []                        # the symptom: every session hidden
     assert counts(c, "machine")["machine"] == 2
     c.close()
-    assert migrate.migrate() == ["0005.machine-identity"]
+    assert migrate.migrate() == ["0005.machine-identity", "0006.context-usage"]
     c = db.connect()
-    assert [s["id"] for s in repo.list_sessions(c)] == before
+    assert sorted(s["id"] for s in repo.list_sessions(c)) == before
     merged = counts(c, *n)
     assert merged == {**n, "directory": n["directory"] + 1}   # the directory only the new row knew moved over
     assert files_of() == orig_files

@@ -21,7 +21,8 @@ from forks.service import Service
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(APP_DIR, "static")
 SHA_RE = re.compile(r"^/api/attachment/([0-9a-f]{64})$")
-SETTING_KEYS = {"default_model", "default_preset", "default_launch", "ui_defaults_migrated", "index_tool_output"}
+SETTING_KEYS = {"default_model", "default_preset", "default_launch", "ui_defaults_migrated", "index_tool_output",
+                "context_windows"}   # {"<model name or substring>": tokens, "default": tokens} or null (built-in windows)
 
 SERVICE = None
 
@@ -200,6 +201,10 @@ class Handler(SimpleHTTPRequestHandler):
                 unknown = set(body) - SETTING_KEYS
                 if unknown:
                     raise actions.BadRequest("unknown setting: " + ", ".join(sorted(unknown)))
+                cw = body.get("context_windows")
+                if cw is not None and not (isinstance(cw, dict) and all(isinstance(k, str) and isinstance(v, int)
+                                                                       and not isinstance(v, bool) and v > 0 for k, v in cw.items())):
+                    raise actions.BadRequest("context_windows must be {\"<model name or substring>\": <tokens>, ...} or null")
                 for k, v in body.items():
                     db.set_setting(conn, k, v)
                 out = {"ok": True}

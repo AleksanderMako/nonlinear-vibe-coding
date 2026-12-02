@@ -9,7 +9,7 @@ from conftest import A, B, C, D, E
 from test_last_interacted import add_view, append_line, fork_none
 
 FIELDS = {"id", "parent_id", "title", "last_interacted_at", "effective_last_interacted_at", "last_model", "selection",
-          "last_message_preview", "message_count", "running", "last_run_status", "cut_line"}
+          "last_message_preview", "message_count", "running", "last_run_status", "cut_line", "usage"}
 
 
 def check_family(t, sessions):
@@ -89,8 +89,9 @@ def test_http_tree(env, monkeypatch):
         while time.time() < deadline and server.SERVICE.scheduler.sweeps < 1:
             time.sleep(0.1)
         st, sessions = get("/api/sessions")
+        assert sessions[0]["usage"]["context_tokens"] == 1110 and sessions[0]["usage"]["context_pct"] == 0
         st, t1 = get("/api/tree?id=" + A)
-        assert st == 200 and t1["root_id"] == A
+        assert st == 200 and t1["root_id"] == A and t1["nodes"][0]["usage"]["context_window"] == 1_000_000
         st, t2 = get("/api/tree?id=" + C)
         assert st == 200 and t2["root_id"] == A and t2["nodes"] == t1["nodes"]
         check_family(t1, sessions)
