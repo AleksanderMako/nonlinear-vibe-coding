@@ -93,9 +93,11 @@ first (the full-text index is maintained by triggers).
 ## Navigating sessions
 
 The left panel is a drill-down tree. It starts with root sessions. Opening one
-shows it on the main screen and lists its threads in the panel; opening a
-thread shows that thread and lists its own threads, and so on. BACK and the
-breadcrumb climb back up; the breadcrumb entries are clickable. Typing in the
+shows it on the main screen and, if it has threads, lists them in the panel;
+opening a thread shows that thread and lists its own threads, and so on. A
+session without threads stays in its list, highlighted, so the panel never
+drills into an empty level. BACK and the breadcrumb climb back up; the
+breadcrumb entries are clickable. Typing in the
 filter box searches flat across every level. When a fork is opened as the main
 view, the messages inherited from its parent are collapsed behind a toggle.
 
@@ -165,7 +167,8 @@ from is highlighted (**◉ current**). The layout is d3's tree layout
 - **Navigate:** drag the background to pan, mouse wheel or pinch to zoom,
   `+`/`−`, **Fit** (key **F**) shows the whole tree (it fits on open),
   **Current** (key **C**) centres the highlighted card at 100%. Zoomed far out,
-  cards show only their title in large type; click one to zoom in on it.
+  cards show only their title in large type, cut to the lines that fit the
+  card; click one to zoom in on it.
 - **Cards** show the title, time of the last interaction, the context gauge, the model of the
   last reply, the message count, for forks the highlighted passage they were
   forked from and the cut line, a preview of the last message, **● running**

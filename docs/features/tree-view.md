@@ -108,6 +108,9 @@ user documentation in the README → "Explore as tree"). Where the implementatio
 - **50 nodes.** All cards are always rendered; collapsed cards are 270 px wide with the title clamped to
   two lines, the selection to two, the preview to three (the API truncates both to 280 characters).
   Zoomed out below 45 % a card shows only its title in large type, and clicking it zooms in on it.
+  The title is 14 screen pixels while that fits (`14px / zoom` in card space) and stops growing at 40 px
+  in card space (from 35 % out it shrinks with the tree instead of swallowing the card); it is clamped
+  with an ellipsis to the lines that fit the card's height, and it covers the card's content entirely.
   Fit on open may therefore show a wide family very small (a 47-node family with 30 leaves fits at
   about 13 %); Current / click-to-zoom are the way in.
 - **Expand** shows the last 4 messages of the node as the thread panel would: for a fork only its own

@@ -319,7 +319,8 @@
   .tcard .tc-status:empty { display: none; }
   .tcard .tc-status.err { color: #ff3b5c; }
   .tcard .tc-status.work { color: var(--cyan); text-shadow: var(--glow-c); }
-  .tcard .tc-big { display: none; position: absolute; inset: 0; padding: 14px 16px; font-weight: 700; font-size: min(72px, calc(14px / var(--k, 1))); line-height: 1.1; overflow: hidden; word-break: break-word; background: inherit; cursor: zoom-in; }
+  .tcard .tc-big { display: none; position: absolute; inset: 0; z-index: 1; padding: 14px 16px; font-weight: 700; font-size: var(--big, 14px); line-height: 1.1; overflow: hidden; word-break: break-word; background: inherit; cursor: zoom-in; }
+  .tcard .tc-big div { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2); overflow: hidden; }
   .tv-world.far .tcard .tc-big { display: block; }
   .tv-world.far .tcard .tc-big .tc-flag { font-size: .7em; margin-right: .3em; }
   .tv-world.far .tcard { border-width: 3px; }
@@ -584,6 +585,9 @@ const byId = () => { if (!state.index) { state.index = {}; state.sessions.forEac
 const parentOf = s => (s.fork && !s.fork.root && s.fork.source) ? s.fork.source : null;
 const childrenOf = id => state.sessions.filter(x => parentOf(x) === id);
 const isRoot = s => !parentOf(s);
+// The sidebar level to show for an opened session: its threads when it has any, otherwise the level it is
+// on (it stays in its list, highlighted) rather than an empty "no threads" level.
+const navTo = s => { state.navParent = childrenOf(s.id).length ? s.id : parentOf(s); };
 const cleanTitle = s => s.title.replace(/^(↳ )+/, '');
 function pathTo(id) { const idx = byId(); const out = []; let cur = idx[id], guard = 0; while (cur && guard++ < 20) { out.unshift(cur); cur = idx[parentOf(cur)]; } return out; }
 
@@ -646,7 +650,7 @@ function renderList() {
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
       <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${ctxGauge(s.usage)}</div>`;
-    d.onclick = () => { state.navParent = s.id; if (q) { $('#search').value = ''; } openSession(s); };
+    d.onclick = () => { navTo(s); if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
 }
@@ -1208,7 +1212,7 @@ $('#go').onclick = async () => {
 // Buchheim/Walker's linear-time Reingold-Tilford) for the horizontal order and spacing, rows by depth.
 // Pan/zoom: d3.zoom. Edges: d3.linkVertical. Data: GET /api/tree, polled while the tree is open.
 const tree = { open: false, root: null, current: null, nodes: {}, order: [], cards: {}, poll: null, busy: false, zoom: null, k: 1, saved: null, fitted: false };
-const TREE = { gapX: 22, gapY: 56, expandMsgs: 4, pollMs: 2000, farBelow: 0.45 };
+const TREE = { gapX: 22, gapY: 56, expandMsgs: 4, pollMs: 2000, farBelow: 0.45, farFont: 14, farMaxFont: 40, farPad: 34, farLine: 1.1 };
 function isTreeOpen() { return tree.open; }
 const postJSON = (url, body) => fetch(url, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) })
   .then(async r => ({ status: r.status, out: await r.json().catch(() => ({ error: 'HTTP ' + r.status })) }));
@@ -1226,6 +1230,7 @@ function setupZoom() {
       const t = e.transform; tree.k = t.k;
       $('#tvWorld').style.transform = `translate(${t.x}px,${t.y}px) scale(${t.k})`;
       $('#tvWorld').classList.toggle('far', t.k < TREE.farBelow); $('#tvWorld').style.setProperty('--k', t.k);
+      treeFarFit();
     });
   stage.call(tree.zoom).on('dblclick.zoom', null);
 }
@@ -1368,7 +1373,7 @@ function fillCard(c, n) {
     ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
     ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
   el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';
-  el.querySelector('.tc-big').innerHTML = flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title);
+  el.querySelector('.tc-big').innerHTML = '<div>' + flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title) + '</div>';
   if (n.running) setCardStatus(c, 'Claude is working…', 'work');
   else if (!c.sending && el.querySelector('.tc-status.work')) setCardStatus(c, '');
 }
@@ -1402,7 +1407,7 @@ function treeLayout() {
   h.each(d => { const s = size[d.data.id]; pos[d.data.id] = { x: d.x - minX - s.w / 2, y: rowY[d.depth], w: s.w, h: s.h }; });
   for (const [id, p] of Object.entries(pos)) { const el = tree.cards[id].el; el.style.left = p.x + 'px'; el.style.top = p.y + 'px'; }
   tree.bounds = { w: maxX - minX, h: rowY[rowY.length - 1] + rowH[rowH.length - 1] };
-  tree.pos = pos;
+  tree.pos = pos; treeFarFit();
   const link = d3.linkVertical().x(p => p[0]).y(p => p[1]);
   const svg = $('#tvLinks'); svg.setAttribute('width', tree.bounds.w); svg.setAttribute('height', tree.bounds.h);
   svg.innerHTML = h.links().map(l => {
@@ -1411,6 +1416,18 @@ function treeLayout() {
   }).join('');
 }
 
+// Far mode (zoom below farBelow): the card shows only its title, at farFont screen pixels while that fits
+// (font = farFont / k in card space) and no larger than farMaxFont in card space, so zooming out further shrinks
+// it instead of letting it swallow the card; the title is clamped to the lines that fit the card's height.
+function treeFarFit() {
+  if (!tree.pos || tree.k >= TREE.farBelow) return;
+  const font = Math.min(TREE.farMaxFont, TREE.farFont / tree.k);
+  $('#tvWorld').style.setProperty('--big', font.toFixed(2) + 'px');
+  for (const [id, p] of Object.entries(tree.pos)) {
+    const c = tree.cards[id]; if (!c) continue;
+    c.el.style.setProperty('--lines', Math.max(1, Math.floor((p.h - TREE.farPad) / (font * TREE.farLine))));
+  }
+}
 function treeFit(animate = true) {
   if (!tree.bounds || !tree.zoom) return;
   const st = $('#tvStage'), W = st.clientWidth, H = st.clientHeight, pad = 40;
@@ -1431,9 +1448,10 @@ async function treeOpenSession(id) {
   if (!s) { await loadSessions(); s = byId()[id]; }
   const n = tree.nodes[id] || {};
   closeTree({ restore: false });
-  // sidebar at that session's level (its threads listed), like clicking it in the sidebar
-  state.navParent = id;
-  openSession(s || { id, title: n.title || id, path: null, fork: n.parent_id ? { source: n.parent_id } : null });
+  // sidebar where clicking it in the sidebar would put it: its threads listed, or its own level when it has none
+  s = s || { id, title: n.title || id, path: null, fork: n.parent_id ? { source: n.parent_id } : null };
+  navTo(s);
+  openSession(s);
 }
 
 async function toggleExpand(c, force) {
