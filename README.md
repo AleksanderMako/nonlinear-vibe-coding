@@ -154,6 +154,30 @@ curl -X POST localhost:8765/api/settings -H 'Content-Type: application/json' \
 
 `null` goes back to Claude Code's table.
 
+## Lean forks
+
+A fork inherits its parent's whole history, so a thread started from a 400k
+session reads 400k tokens on every reply. When that history is large, the fork
+panel offers a second way to start: **Lean**. The app summarises the parent's
+conversation up to the cut in one headless Claude Code call (about a minute),
+writes the thread's transcript the way Claude Code leaves a compacted session
+(summary first, then the last exchange before the cut verbatim), and opens the
+thread with the usual prompt, which quotes the highlighted passage. A "keep in
+detail" box steers the summary.
+
+The panel shows both numbers, "inherits 422k tokens" against "starts at ~56k",
+and offers Lean only when the lean start is at most half of what a full fork
+inherits (preselected at a fifth). The start is predicted from the parent's own
+first reply (the fixed part of every reply: system prompt, tools, instructions)
+plus the size of your machine's past compaction summaries, so a young session
+gets the one button it has today. Lean threads carry a `lean` tag on their row,
+card and header; hover it for what was summarised, by which model, for how much.
+
+The summariser is one of a registry (`forks/summarize.py`) and every lean thread
+records which one made it; `lean_summarizer` and `lean_summary_model` in
+`POST /api/settings` pick the implementation and the model (default `sonnet`).
+See `docs/features/lean-fork.md`.
+
 ## Explore as tree
 
 **Explore as tree** in the header of an open session (shortcut: **T**, when

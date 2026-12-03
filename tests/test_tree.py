@@ -9,7 +9,7 @@ from conftest import A, B, C, D, E
 from test_last_interacted import add_view, append_line, fork_none
 
 FIELDS = {"id", "parent_id", "title", "last_interacted_at", "effective_last_interacted_at", "last_model", "selection",
-          "last_message_preview", "message_count", "running", "last_run_status", "cut_line", "usage"}
+          "last_message_preview", "message_count", "running", "last_run_status", "cut_line", "usage", "lean"}
 
 
 def check_family(t, sessions):

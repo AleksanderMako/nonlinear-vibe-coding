@@ -11,7 +11,7 @@ import os
 import re
 import uuid
 
-from . import config, db, runs
+from . import config, db, runs, summarize
 from .providers.claude_code import fork as cc_fork, ingest as cc_ingest, paths, runner
 
 
@@ -218,13 +218,15 @@ def fork(conn, mgr, body):
     image_blocks = runner.clean_images(body.get("images"))
     if image_blocks and target != "inline":
         raise BadRequest("images only work with an inline answer")
+    lean = bool(body.get("lean"))
+    focus_hint = (body.get("focus") or "").strip()[:2000] if lean else ""
     parent_path = cc_ingest.session_file_path(conn, sid) if not path else path
     if not parent_path or not os.path.exists(parent_path):
         raise NotFound("parent transcript not found")
     new_id = str(uuid.uuid4())
     copy = None
-    with db.write(conn):
-        cc_ingest.ingest_session_file(conn, parent_path)  # the selected line is present even while it is being tailed
+
+    def cut_entry():
         pfile = db.one(conn, "SELECT file_id FROM session WHERE session_id = ?", sid)
         e = conn.execute("SELECT native_id, native_type FROM entry WHERE file_id = ? AND seq = ? AND thread_key = ''",
                          (pfile, line)).fetchone()
@@ -232,7 +234,71 @@ def fork(conn, mgr, body):
             raise NotFound("no message at that line")
         if want_uuid and e["native_id"] != want_uuid:
             raise Conflict("the transcript changed: the message at that line is not the one selected")
-        copy = cc_fork.copy_prefix(parent_path, line, new_id)
+        return e
+    with db.write(conn):
+        cc_ingest.ingest_session_file(conn, parent_path)  # the selected line is present even while it is being tailed
+        e = cut_entry()
+    summary = lean_row = None
+    if lean:
+        # docs/features/lean-fork.md: summarise outside any transaction (a minute of wall time), through the
+        # registered summariser; the lean_summary row exists before the call so the scanner skips its session.
+        est = summarize.estimate(conn, sid, line)
+        if not est["offer_lean"]:
+            raise BadRequest("too small for a lean fork: a full fork inherits "
+                             f"{fmt_tokens(est['inherits'])} tokens and a lean one would start at about "
+                             f"{fmt_tokens(est['lean_start'])}")
+        prefix = summarize.render_prefix(conn, sid, line)
+        focus = summarize.Focus(selection=selection if selection != "-" else "", question=question,
+                                role=e["native_type"] if e["native_type"] in ("user", "assistant") else "user", hint=focus_hint)
+        summ = summarize.summarizer(conn)
+        native_sid = str(uuid.uuid4())
+        with db.write(conn):
+            lean_row = conn.execute("""INSERT INTO lean_summary (native_session_id, parent_session_id, cut_seq, summarizer, model,
+                                       focus, status, pre_tokens, predicted_tokens, rendered_chars)
+                                       VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, ?) RETURNING lean_id""",
+                                    (native_sid, sid, line, summ.key, summarize.summary_model(conn), focus_hint or None,
+                                     est["inherits"], est["lean_start"], prefix.chars)).fetchone()[0]
+        try:
+            summary = summ.summarize(conn, prefix, focus, model=summarize.summary_model(conn), native_session_id=native_sid)
+            summarize.validate(summary, prefix)
+        except summarize.SummarizeError as ex:
+            with db.write(conn):
+                conn.execute("UPDATE lean_summary SET status = 'failed', error = ?, ended_at = ? WHERE lean_id = ?",
+                             (str(ex)[:2000], db.now_iso(), lean_row))
+            raise BadRequest(f"summarising failed: {ex}") from ex
+    try:
+        post = _fork_rows(conn, mgr, sid=sid, line=line, new_id=new_id, parent_path=parent_path, cut_entry=cut_entry,
+                          lean=lean, summary=summary, lean_row=lean_row, est=est if lean else None, selection=selection,
+                          offset=offset, question=question, model=model, preset=preset, target=target,
+                          image_blocks=image_blocks)
+    except BaseException as ex:
+        if lean_row is not None:  # after the rollback: the summary was paid for, the fork was not written
+            with db.write(conn):
+                conn.execute("UPDATE lean_summary SET status = 'failed', error = ?, ended_at = ? WHERE lean_id = ?",
+                             (str(ex)[:2000], db.now_iso(), lean_row))
+        raise
+    res = post()
+    copy, cwd, prompt = post.copy, post.cwd, post.prompt
+    command = res.get("command") or f"cd {runner.sh_quote(cwd)} && {_config_prefix()}claude --resume {new_id}"
+    out = {"id": new_id, "path": copy["path"], "command": command, "cwd": cwd, "prompt": prompt,
+           "launched": res.get("launched"), "run_id": res.get("run_id")}
+    if lean:
+        out["lean"] = {"pre_tokens": est["inherits"], "predicted_tokens": est["lean_start"], "summarizer": summary.summarizer,
+                       "model": summary.model, "cost_usd": summary.cost_usd, "duration_ms": summary.duration_ms,
+                       "tail_lines": copy["tail_lines"]}
+    return out
+
+
+def _fork_rows(conn, mgr, *, sid, line, new_id, parent_path, cut_entry, lean, summary, lean_row, est, selection, offset,
+               question, model, preset, target, image_blocks):
+    """The fork's transaction: transcript, session, anchor, fork, prompt, preferences, run. Returns the
+    post-commit launcher, with .copy, .cwd and .prompt set on it."""
+    with db.write(conn):
+        e = cut_entry()  # the parent may have moved on meanwhile
+        if lean:
+            copy = cc_fork.write_lean(parent_path, line, new_id, summary.text, est["inherits"])
+        else:
+            copy = cc_fork.copy_prefix(parent_path, line, new_id)
         try:
             cwd = copy["cwd"] or db.one(conn, """SELECT d.path FROM session s JOIN directory d ON d.directory_id = s.launch_directory_id
                                                  WHERE s.session_id = ?""", sid) or os.path.expanduser("~")
@@ -246,6 +312,10 @@ def fork(conn, mgr, body):
                             dropped_call_ids, anchor_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'app')""",
                          (new_id, sid, e["native_id"], line, role, copy["inherited_until_seq"],
                           json.dumps(copy["dropped_call_ids"]) if copy["dropped_call_ids"] else None, anchor_id))
+            if lean:
+                conn.execute("""UPDATE lean_summary SET status = 'done', session_id = ?, summary = ?, model = coalesce(?, model),
+                                cost_usd = ?, duration_ms = ?, ended_at = ? WHERE lean_id = ?""",
+                             (new_id, summary.text, summary.model, summary.cost_usd, summary.duration_ms, db.now_iso(), lean_row))
             prompt_id = conn.execute("""INSERT INTO app_prompt (session_id, kind, template, anchor_id, question, composed_text)
                                         VALUES (?, 'fork_opening', 'fork_quote_v1', ?, ?, ?) RETURNING prompt_id""",
                                      (new_id, anchor_id, question, prompt)).fetchone()[0]
@@ -259,10 +329,14 @@ def fork(conn, mgr, body):
             except OSError:
                 pass
             raise
-    res = post()
-    command = res.get("command") or f"cd {runner.sh_quote(cwd)} && {_config_prefix()}claude --resume {new_id}"
-    return {"id": new_id, "path": copy["path"], "command": command, "cwd": cwd, "prompt": prompt,
-            "launched": res.get("launched"), "run_id": res.get("run_id")}
+    post.copy, post.cwd, post.prompt = copy, cwd, prompt
+    return post
+
+
+def fmt_tokens(n):
+    if n is None:
+        return "?"
+    return f"{n / 1000:.0f}k" if n >= 10_000 else f"{n / 1000:.1f}k" if n >= 1000 else str(n)
 
 
 # ------------------------------------------------------------------ new session

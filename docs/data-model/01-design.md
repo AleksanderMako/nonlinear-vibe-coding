@@ -342,6 +342,11 @@ CHECKs; JSON only for open-ended payloads, always `CHECK (json_valid(...))`.
 |---|---|
 | `v_fork_lineage` | depth and root of every fork (recursive, cycle-guarded) |
 | `v_session_usage` | context size at the last reply, compactions, own token totals, reported cost (migration 0006, `docs/features/context-usage.md`) |
+
+Table added by migration 0007 (`docs/features/lean-fork.md`): `lean_summary`, one row per
+summarising call behind a lean fork (the headless session it used, parent and cut, the
+fork once created, summariser key, model, focus, status, sizes, summary text, cost). A
+fork is lean when its `done` row exists.
 | `v_main_entry` | main-thread entries with `line_no`, `byte_offset`, `inherited` |
 | `v_message` | what the transcript/thread panels render (ui_role, model, request id, API error) |
 | `v_session_title` | title candidates and the effective title with its source |

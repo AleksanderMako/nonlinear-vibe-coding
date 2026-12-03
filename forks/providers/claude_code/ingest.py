@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import time
 
@@ -247,6 +248,11 @@ class Ingester:
         self._reset_cache()
         self.stats = {}
         self.seen = set()
+        # headless sessions the lean-fork summariser creates (docs/features/lean-fork.md): app artefacts, not sessions
+        try:
+            self.skip_sids = {r[0] for r in conn.execute("SELECT native_session_id FROM lean_summary")}
+        except sqlite3.OperationalError:   # a database from before migration 0007 (tests of older migrations)
+            self.skip_sids = set()
         self._load_rules()
 
     # -------------------------------------------------------------- helpers
@@ -353,6 +359,9 @@ class Ingester:
         enc = enc or os.path.basename(os.path.dirname(path))
         if not paths.UUID_RE.match(sid):
             self._count("skipped_name")
+            return "skipped"
+        if sid in self.skip_sids:
+            self._count("skipped_lean_summary")
             return "skipped"
         self.seen.add(path)
         pid = self.ensure_session(sid, enc)

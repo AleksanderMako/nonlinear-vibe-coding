@@ -65,7 +65,7 @@ def test_0005_merges_machines_split_by_hostname(env):
     assert listed(c) == []                        # the symptom: every session hidden
     assert counts(c, "machine")["machine"] == 2
     c.close()
-    assert migrate.migrate() == ["0005.machine-identity", "0006.context-usage"]
+    assert migrate.migrate() == ["0005.machine-identity", "0006.context-usage", "0007.lean-fork"]
     c = db.connect()
     assert sorted(s["id"] for s in repo.list_sessions(c)) == before
     merged = counts(c, *n)

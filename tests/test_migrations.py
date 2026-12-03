@@ -14,15 +14,15 @@ def test_migrate_applies_baseline_once(env):
     from forks import config, migrate
     assert migrate.migrate() == ["0001.baseline", "0002.command-titles", "0003.last-interacted",
                                  "0004.prompt-ordering", "0005.machine-identity",
-                                 "0006.context-usage"]
+                                 "0006.context-usage", "0007.lean-fork"]
     assert migrate.migrate() == []
     c = sqlite3.connect(config.db_path())
-    assert objects(c) == {"table": 55, "view": 22, "index": 40, "trigger": 6}  # 0003: view_event, 2 views, 1 index; 0004 replaces the 2 views; 0005: 1 index; 0006: 1 view
+    assert objects(c) == {"table": 56, "view": 22, "index": 41, "trigger": 6}  # 0003: view_event, 2 views, 1 index; 0004 replaces the 2 views; 0005: 1 index; 0006: 1 view; 0007: 1 table, 1 index
     assert c.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
     assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert c.execute("SELECT count(*) FROM permission_preset").fetchone()[0] == 5
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 6  # = the latest migration
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 7  # = the latest migration
 
 
 def test_connect_sets_pragmas(conn):

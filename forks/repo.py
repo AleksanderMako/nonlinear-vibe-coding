@@ -26,9 +26,12 @@ def _epoch(iso):
 FORK_SQL = """
 SELECT s.session_id AS id, f.parent_session_id AS source, f.cut_seq, f.cut_role, f.cut_native_id, f.created_at,
        f.created_by, a.selection_text, a.char_offset, a.entry_native_id, p.question,
-       sp.model, sp.permission_preset, sf.path, d.path AS cwd, np.question AS root_question, np.created_at AS root_created
+       sp.model, sp.permission_preset, sf.path, d.path AS cwd, np.question AS root_question, np.created_at AS root_created,
+       ls.lean_id IS NOT NULL AS lean, ls.pre_tokens AS lean_pre, ls.predicted_tokens AS lean_predicted, ls.model AS lean_model,
+       ls.summarizer AS lean_summarizer, ls.cost_usd AS lean_cost
 FROM session s
 LEFT JOIN fork f ON f.session_id = s.session_id
+LEFT JOIN lean_summary ls ON ls.session_id = s.session_id AND ls.status = 'done'
 LEFT JOIN anchor a ON a.anchor_id = f.anchor_id
 LEFT JOIN app_prompt p ON p.session_id = s.session_id AND p.kind = 'fork_opening'
 LEFT JOIN app_prompt np ON np.session_id = s.session_id AND np.kind = 'new_session'
@@ -50,7 +53,8 @@ def _fork_dict(conn, r):
         return {"id": r["id"], "root": False, "source": r["source"], "path": path, "cwd": cwd, "line": r["cut_seq"],
                 "uuid": r["cut_native_id"], "role": r["cut_role"], "selection": r["selection_text"] or "",
                 "offset": r["char_offset"], "question": r["question"] or "", "model": r["model"],
-                "perm": _perm_ui(r["permission_preset"]), "created": _epoch(r["created_at"]), "createdBy": r["created_by"]}
+                "perm": _perm_ui(r["permission_preset"]), "created": _epoch(r["created_at"]), "createdBy": r["created_by"],
+                "lean": _lean_dict(r)}
     if r["root_question"] is not None:
         return {"id": r["id"], "root": True, "source": None, "path": path, "cwd": r["cwd"], "line": -1, "selection": "",
                 "question": r["root_question"], "model": r["model"], "perm": _perm_ui(r["permission_preset"]),
@@ -59,6 +63,22 @@ def _fork_dict(conn, r):
         return {"id": r["id"], "root": True, "external": True, "source": None, "path": path, "cwd": r["cwd"], "line": -1,
                 "selection": "", "question": "", "model": r["model"], "perm": _perm_ui(r["permission_preset"]), "created": None}
     return None
+
+
+def _lean_dict(r):
+    """docs/features/lean-fork.md: how a lean fork started, or None for a full fork."""
+    if not r["lean"]:
+        return None
+    return {"pre_tokens": r["lean_pre"], "predicted_tokens": r["lean_predicted"], "model": r["lean_model"],
+            "summarizer": r["lean_summarizer"], "cost_usd": r["lean_cost"]}
+
+
+def leans(conn):
+    """{session_id: lean dict} for every lean fork."""
+    return {r["id"]: _lean_dict(r) for r in conn.execute("""
+        SELECT ls.session_id AS id, 1 AS lean, ls.pre_tokens AS lean_pre, ls.predicted_tokens AS lean_predicted,
+               ls.model AS lean_model, ls.summarizer AS lean_summarizer, ls.cost_usd AS lean_cost
+        FROM lean_summary ls WHERE ls.status = 'done' AND ls.session_id IS NOT NULL""")}
 
 
 def fork_info(conn, session_id):
@@ -201,7 +221,8 @@ def messages(conn, session_id, own_only=False):
             if cur is not None:
                 _push(out, cur)
             cur_id = r["entry_id"]
-            role = "assistant" if r["role"] == "assistant" else "tool" if r["role"] == "tool_result" else "user"
+            role = ("assistant" if r["role"] == "assistant" else "tool" if r["role"] == "tool_result"
+                    else "summary" if r["role"] == "compact_summary" else "user")
             cur = {"line": r["seq"], "uuid": r["native_id"], "role": role,
                    "model": r["model"] if r["role"] == "assistant" else None, "ts": r["timestamp"], "blocks": [],
                    "_meta": bool(r["is_meta"]), "inherited": bool(r["inherited"])}
@@ -564,6 +585,7 @@ def tree(conn, session_id):
         LEFT JOIN v_session_title t ON t.session_id = l.session_id
         WHERE l.session_id IN ({marks})""", ids)}
     use = usages(conn)
+    lean_by = leans(conn)
     nodes = {}
     for sid in ids:
         r = rows.get(sid)
@@ -598,7 +620,7 @@ def tree(conn, session_id):
             "last_run_failed": bool(status in FAILED_RUN and not r["running"]),
             "cut_line": r["cut_seq"], "depth": r["depth"] or 0,
             "last_message_at": _epoch(r["last_activity_at"]),
-            "usage": use.get(sid),
+            "usage": use.get(sid), "lean": lean_by.get(sid),
         }
     kids = {}
     for n in nodes.values():

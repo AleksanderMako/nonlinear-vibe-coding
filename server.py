@@ -14,7 +14,7 @@ import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from forks import actions, db, repo
+from forks import actions, db, repo, summarize
 from forks.providers.claude_code import ingest as cc_ingest, paths
 from forks.service import Service
 
@@ -22,7 +22,8 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(APP_DIR, "static")
 SHA_RE = re.compile(r"^/api/attachment/([0-9a-f]{64})$")
 SETTING_KEYS = {"default_model", "default_preset", "default_launch", "ui_defaults_migrated", "index_tool_output",
-                "context_windows"}   # {"<model name or substring>": tokens, "default": tokens} or null (built-in windows)
+                "context_windows",   # {"<model name or substring>": tokens, "default": tokens} or null (built-in windows)
+                "lean_summarizer", "lean_summary_model"}   # docs/features/lean-fork.md: registry key / model, or null
 
 SERVICE = None
 
@@ -112,6 +113,15 @@ class Handler(SimpleHTTPRequestHandler):
                     raise actions.NotFound("unknown fork")
                 _tail(conn, sid)
                 return self.send_json(repo.thread_view(conn, sid))
+            if u.path == "/api/fork/estimate":   # docs/features/lean-fork.md: what a fork at this cut would inherit
+                sid = _session_id_from(q)
+                try:
+                    line = int(q.get("line", [""])[0])
+                except ValueError:
+                    raise actions.BadRequest("line is required") from None
+                if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
+                    raise actions.NotFound("unknown session")
+                return self.send_json(summarize.estimate(conn, sid, line))
             if u.path == "/api/tree":
                 sid = q.get("id", [""])[0]
                 if not sid:
@@ -205,6 +215,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if cw is not None and not (isinstance(cw, dict) and all(isinstance(k, str) and isinstance(v, int)
                                                                        and not isinstance(v, bool) and v > 0 for k, v in cw.items())):
                     raise actions.BadRequest("context_windows must be {\"<model name or substring>\": <tokens>, ...} or null")
+                lk = body.get("lean_summarizer")
+                if lk is not None and lk not in summarize.REGISTRY:
+                    raise actions.BadRequest("lean_summarizer must be one of " + ", ".join(sorted(summarize.REGISTRY)) + ", or null")
+                lm = body.get("lean_summary_model")
+                if lm is not None and not (isinstance(lm, str) and lm and summarize.runner_model_ok(lm)):
+                    raise actions.BadRequest("lean_summary_model must be a model name or null")
                 for k, v in body.items():
                     db.set_setting(conn, k, v)
                 out = {"ok": True}

@@ -89,7 +89,8 @@ settings file names a model, no `--model` is passed. `run.model_requested` stays
 {"id": "<session id>", "root": false, "source": "<parent session id>", "path": "<transcript path>",
  "cwd": "<dir>", "line": 74, "uuid": "<message id at the cut>", "role": "assistant|user",
  "selection": "<highlighted text>", "offset": 565, "question": "<question>",
- "model": "haiku|null", "perm": "", "created": 1796044427.02, "createdBy": "app|detected|provider"}
+ "model": "haiku|null", "perm": "", "created": 1796044427.02, "createdBy": "app|detected|provider",
+ "lean": {"pre_tokens": 121179, "predicted_tokens": 55948, "model": "claude-sonnet-5-5", "summarizer": "cc_headless_v1", "cost_usd": 0.13} | null}
 ```
 
 Sessions started from the app: `{"id", "root": true, "source": null, "line": -1, "selection": "",
@@ -130,7 +131,8 @@ transcript, null if that message no longer exists>, "anchorLine": <line when anc
 
 | Endpoint | Body | Response |
 |---|---|---|
-| `POST /api/fork` | `{"path": "<parent transcript>" or "session_id", "line": <message line>, "uuid": "<message uuid at that line>" (recommended), "selection", "offset", "question", "role", "launch": "inline|warp|terminal|none", "model", "perm", "images"}` | `{"id","path","command","cwd","prompt","launched": "inline|warp|terminal|null","run_id"}`. 400 missing question/line or bad input; 404 parent or line not found; **409** when `uuid` is not the message at `line`. |
+| `POST /api/fork` | `{"path": "<parent transcript>" or "session_id", "line": <message line>, "uuid": "<message uuid at that line>" (recommended), "selection", "offset", "question", "role", "launch": "inline|warp|terminal|none", "model", "perm", "images", "lean": <bool>, "focus": "<keep-in-detail hint>"}` | `{"id","path","command","cwd","prompt","launched": "inline|warp|terminal|null","run_id"}`, plus `"lean": {"pre_tokens","predicted_tokens","summarizer","model","cost_usd","duration_ms","tail_lines"}` for a lean fork (`docs/features/lean-fork.md`: the history up to the cut summarised by one headless call, the transcript written as after a compaction). 400 missing question/line or bad input, a lean request below the offer threshold ("too small for a lean fork"), or a failed summariser ("summarising failed: …", nothing written); 404 parent or line not found; **409** when `uuid` is not the message at `line`. |
+| `GET /api/fork/estimate?id=<parent>&line=<cut>` | `{"inherits": <context at the last reply at or before the cut>,"floor": <first reply's context less the first prompt>,"first_reply_context","summary_allowance","lean_start": floor + allowance,"offer_lean": inherits ≥ 2 × lean_start,"default_lean": inherits ≥ 5 × lean_start,"parent_compactions","summarizer","summarizer_label","summary_model"}`; 404 unknown session. |
 | `POST /api/new` | `{"cwd","prompt","model","launch": "inline|warp|terminal","perm","images"}` | `{"id","path","cwd","launched","command","run_id"}`; 400 if `cwd` is not a directory. The session shows in `/api/sessions` once Claude Code wrote its first message. |
 | `POST /api/continue` | `{"path" or "id","question","model","perm","images"}` | `{"ok": true,"id","run_id"}`; **409** while a run for that session is active |
 | `POST /api/thread/ask` | `{"id","question","model","perm","images"}` | same; 404 unknown session; **409** while a run is active |
@@ -138,7 +140,7 @@ transcript, null if that message no longer exists>, "anchorLine": <line when anc
 | `POST /api/view` | `{"id": "<session id>", "kind": "main\|thread"}` (`kind` defaults to `main` when absent) | `{"ok": true,"id","kind","viewed_at","last_prompt_at","last_run_at","last_view_at","last_interacted_at","effective_last_interacted_at"}` (epoch seconds; the last five are the session's values after the view). Appends a `view_event` row for the record; since migration 0004 a view does not change `last_interacted_at` or the order. 400 when `id` is missing or `kind` is anything else (including `""` and `null`); 404 for an unknown session. The UI calls it whenever a session is opened on the main screen (`main`: sidebar item, sidebar breadcrumb, sidebar BACK, a new session) or a thread is opened in the thread panel (`thread`: chip, nested chip, inline mark, thread BACK, a new fork). `GET /api/session` and `GET /api/thread` do **not** record views (the UI polls them while a run is going). |
 | `POST /api/ingest` | `{}` | `{"ok": true,"stats": {...}}` — a full scan now |
 | `POST /api/backup` | `{}` | `{"ok": true,"at","backup","export","bytes","seconds"}` |
-| `POST /api/settings` | any of `default_model`, `default_preset`, `default_launch`, `ui_defaults_migrated`, `index_tool_output`, `context_windows` | `{"ok": true}`; 400 for other keys. `context_windows` is `{"<model name or substring>": <tokens>, "default": <tokens>}` (exact name first, then substring, then Claude Code's model table, then `default`, then 200k) or `null` for Claude Code's table alone; 400 unless every value is a positive integer. Setting `index_tool_output` also returns `"search_maintenance": {...}`: turning it on indexes the tool output already ingested (backfill), turning it off removes it from the index. |
+| `POST /api/settings` | any of `default_model`, `default_preset`, `default_launch`, `ui_defaults_migrated`, `index_tool_output`, `context_windows`, `lean_summarizer` (a key of the summariser registry, or null for the default `cc_headless_v1`), `lean_summary_model` (a model name, or null for `sonnet`) | `{"ok": true}`; 400 for other keys. `context_windows` is `{"<model name or substring>": <tokens>, "default": <tokens>}` (exact name first, then substring, then Claude Code's model table, then `default`, then 200k) or `null` for Claude Code's table alone; 400 unless every value is a positive integer. Setting `index_tool_output` also returns `"search_maintenance": {...}`: turning it on indexes the tool output already ingested (backfill), turning it off removes it from the index. |
 
 ### Last interacted (ordering of the session list)
 
@@ -237,9 +239,9 @@ Tests: `.venv/bin/python -m pytest tests`.
   during recovery leaves no half-built database (the next start recovers again). A full
   scan follows in every case. The app always starts; `forks migrate` behaves the same.
   What happened is in `GET /api/health` → `recovery` / `startup`.
-- `PRAGMA user_version` is the number of the latest applied migration (currently 6:
+- `PRAGMA user_version` is the number of the latest applied migration (currently 7:
   `0001.baseline`, `0002.command-titles`, `0003.last-interacted`, `0004.prompt-ordering`,
-  `0005.machine-identity`, `0006.context-usage`).
+  `0005.machine-identity`, `0006.context-usage`, `0007.lean-fork`).
 
 ---
 

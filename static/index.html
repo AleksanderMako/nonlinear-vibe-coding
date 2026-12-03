@@ -164,6 +164,18 @@
   .fork textarea:focus, .composer textarea:focus, .fork input[type=text]:focus { border-color: var(--cyan); box-shadow: inset 0 0 14px rgba(0,240,255,.12); }
   .fork input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; outline: none; }
   .fork .hint { color: var(--muted); font-size: 11px; }
+  /* lean fork (docs/features/lean-fork.md): the choice between a full and a lean start */
+  .lean-opts { display: flex; flex-direction: column; gap: 4px; }
+  .lean-opts label.opt { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; text-transform: none; letter-spacing: 0; color: var(--text); padding: 6px 8px; margin: 0; border: 1px solid var(--border); clip-path: var(--cut); font-family: "Rajdhani", sans-serif; }
+  .lean-opts label.opt.on { border-color: var(--cyan); background: rgba(0,240,255,.06); }
+  .lean-opts label.opt input { margin: 0; accent-color: var(--cyan); }
+  .lean-opts label.opt b { font-weight: 700; }
+  .lean-opts label.opt .n { color: var(--muted); font-family: "Share Tech Mono", monospace; font-size: 11px; margin-left: auto; white-space: nowrap; }
+  .lean-opts label.opt.lean .n { color: var(--acid); }
+  .lean-opts input.focus, #leanFocus { width: 100%; padding: 6px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 12px; outline: none; font-family: "Share Tech Mono", monospace; }
+  .lean-tag { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: #000; background: var(--acid); padding: 0 5px; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; cursor: help; }
+  .msg.summary { border-style: dashed; opacity: .85; }
+  .msg.summary .role span:first-child { color: var(--acid); }
   .row { display: flex; gap: 8px; align-items: center; }
   .btn { padding: 8px 16px; border: 1px solid var(--cyan); background: transparent; color: var(--cyan); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 12px; cursor: pointer; font-family: "Rajdhani", sans-serif; clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); transition: all .15s; }
   .btn:hover { background: rgba(0,240,255,.12); box-shadow: var(--glow-c); }
@@ -398,6 +410,15 @@
         <textarea id="question" placeholder="What do you want to ask about this part? Paste or drop images."></textarea>
         <div class="attach" id="questionAttach"></div>
         <div class="hint">⌘⏎ to ask. The new thread is a real Claude session that has the conversation up to and including the highlighted message.</div>
+      </div>
+      <div id="leanBox" style="display:none">
+        <label>How the thread starts</label>
+        <div class="lean-opts">
+          <label class="opt full"><input type="radio" name="leanMode" value="full"><b>Full history</b><span class="n" id="leanFullN"></span></label>
+          <label class="opt lean"><input type="radio" name="leanMode" value="lean"><b>Lean</b><span class="n" id="leanLeanN"></span></label>
+          <input type="text" id="leanFocus" placeholder="Keep in detail (optional): what the thread will need from the history" style="display:none">
+        </div>
+        <div class="hint" id="leanHint"></div>
       </div>
       <div class="row">
         <label style="margin:0">Model</label>
@@ -649,7 +670,7 @@ function renderList() {
     d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${ctxGauge(s.usage)}</div>`;
+      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${leanTag(s.fork && s.fork.lean)}${ctxGauge(s.usage)}</div>`;
     d.onclick = () => { navTo(s); if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -687,7 +708,7 @@ function renderTranscript(data) {
   if (data.meta.title) $('#title').textContent = data.meta.title;
   const metaText = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
   $('#meta').textContent = metaText; $('#meta').title = metaText;
-  $('#usage').innerHTML = ctxGauge(data.usage, true);
+  $('#usage').innerHTML = leanTag(state.current && state.current.fork && state.current.fork.lean) + ctxGauge(data.usage, true);
   state.forks = data.forks || [];
   const t = $('#transcript'); t.innerHTML = '';
   const inheritedCount = data.messages.filter(m => m.inherited).length;
@@ -880,7 +901,7 @@ function renderMessage(m, opts = {}) {
   const d = document.createElement('div');
   d.className = 'msg ' + m.role; d.dataset.line = m.line; d.dataset.role = m.role; d.dataset.uuid = m.uuid || '';
   const ts = m.ts ? new Date(m.ts).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '';
-  const who = m.role === 'user' ? 'You' : m.role === 'tool' ? 'Tool result' : 'Claude';
+  const who = m.role === 'user' ? 'You' : m.role === 'tool' ? 'Tool result' : m.role === 'summary' ? 'Summary of the earlier conversation' : 'Claude';
   const model = m.model && m.model !== '<synthetic>' ? `<span class="model">${esc(m.model)}</span>` : '';
   let html = `<div class="role"><span>${who}${model}</span><span>${ts}</span></div>`;
   m.blocks.forEach(b => {
@@ -1057,7 +1078,49 @@ function startFork(p) {
   if (p.path) { document.querySelectorAll('#threadMsgs .msg').forEach(m => { const l = +m.dataset.line; m.classList.toggle('cut', l === p.line); m.classList.toggle('after', l > p.line); }); }
   else markCut(p.line);
   $('#quote').textContent = p.text; $('#result').style.display = 'none'; $('#question').value = '';
+  showLeanBox(null); $('#leanFocus').value = '';
+  const parent = p.parent || (state.current && state.current.id);
+  if (parent) loadLeanEstimate(parent, p.line).then(e => { if (state.cut === p.line && state.forkParent === (p.parent || null)) showLeanBox(e); });
   showMode('new'); $('#question').focus();
+}
+
+// ---- lean fork (docs/features/lean-fork.md): a thread that starts from a summary of the history instead of a copy.
+// GET /api/fork/estimate says what a full fork inherits and what a lean one would start at; lean is offered when
+// that is at most half, preselected at a fifth. The summary is made by one headless call (about a minute).
+async function loadLeanEstimate(parentId, line) {
+  try { const r = await fetch(`/api/fork/estimate?id=${encodeURIComponent(parentId)}&line=${line}`); const e = await r.json(); if (!e.error) return e; } catch (err) {}
+  return null;
+}
+function leanHint(e) {
+  return `One ${e.summary_model} call summarises the ${fmtTok(e.inherits)}-token history (about a minute); the thread starts from that summary plus the last exchange before the cut, and quotes the passage verbatim.`
+    + (e.parent_compactions ? ` The parent was already compacted ${e.parent_compactions}×, so a full fork may serve as well.` : '');
+}
+function showLeanBox(e) {
+  state.lean = e;
+  const box = $('#leanBox');
+  if (!e || !e.offer_lean) { box.style.display = 'none'; return; }
+  box.style.display = '';
+  $('#leanFullN').textContent = `inherits ${fmtTok(e.inherits)} tokens`;
+  $('#leanLeanN').textContent = `starts at ~${fmtTok(e.lean_start)}`;
+  document.querySelector(`#leanBox input[value=${e.default_lean ? 'lean' : 'full'}]`).checked = true;
+  syncLean();
+}
+function leanMode() {
+  const r = document.querySelector('#leanBox input[name=leanMode]:checked');
+  return !!(state.lean && state.lean.offer_lean && r && r.value === 'lean');
+}
+function syncLean() {
+  const on = leanMode();
+  document.querySelectorAll('#leanBox .opt').forEach(o => o.classList.toggle('on', o.querySelector('input').checked));
+  $('#leanFocus').style.display = on ? '' : 'none';
+  $('#leanHint').textContent = on && state.lean ? leanHint(state.lean) : '';
+}
+document.querySelectorAll('#leanBox input[name=leanMode]').forEach(r => r.onchange = syncLean);
+function leanTag(l) {
+  if (!l) return '';
+  const t = `lean fork: the history (${fmtTok(l.pre_tokens)} tokens) was summarised by ${l.model || '?'}`
+    + (l.cost_usd != null ? ` for $${l.cost_usd.toFixed(2)}` : '') + `; expected to start at ~${fmtTok(l.predicted_tokens)} tokens`;
+  return `<span class="lean-tag" title="${esc(t)}">lean</span>`;
 }
 function closeFork() {
   stopPolling();
@@ -1100,7 +1163,7 @@ async function pollThread() {
   state.threadPath = t.fork.path; state.threadForks = t.forks || [];
   state.threadIndex = state.threadIndex || {}; state.threadIndex[t.fork.id] = t.fork; (t.forks || []).forEach(c => state.threadIndex[c.id] = c);
   if (!state.threadQuoteSet || state.threadQuoteSet !== id) { $('#threadQuote').textContent = t.fork.selection || t.fork.question || ''; state.threadQuoteSet = id; renderCrumbs(t.fork); }
-  $('#threadUsage').innerHTML = ctxGauge(t.usage, true);
+  $('#threadUsage').innerHTML = leanTag(t.fork && t.fork.lean) + ctxGauge(t.usage, true);
   const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length + '|' + (t.forks || []).map(f => f.id).join(',');
   const box = $('#threadMsgs');
   if (key !== state.threadRendered) {
@@ -1178,15 +1241,18 @@ $('#go').onclick = async () => {
   const q = $('#question').value.trim();
   if (!q) { $('#question').focus(); return; }
   if ((attachments.question || []).length && $('#launch').value !== 'inline') { $('#result').style.display = ''; $('#result').innerHTML = '<span class="err">Images only work with "answer in this panel".</span>'; return; }
-  const btn = $('#go'); btn.disabled = true; btn.textContent = 'Forking…';
-  const res = $('#result'); res.style.display = 'block'; res.innerHTML = 'Writing forked transcript…';
+  const lean = leanMode();
+  const btn = $('#go'); btn.disabled = true; btn.textContent = lean ? 'Summarising…' : 'Forking…';
+  const res = $('#result'); res.style.display = 'block';
+  res.innerHTML = lean ? `Summarising ${fmtTok(state.lean.inherits)} tokens of history… (about a minute)` : 'Writing forked transcript…';
   try {
     const r = await fetch('/api/fork', { method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ path: state.forkPath || state.current.path, line: state.cut, uuid: state.cutUuid, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question') }) });
+      body: JSON.stringify({ path: state.forkPath || state.current.path, line: state.cut, uuid: state.cutUuid, selection: state.selection, question: q, role: state.role, launch: $('#launch').value, model: $('#model').value, offset: state.offset, perm: $('#perm').value, images: takeImages('question'),
+        lean, focus: lean ? $('#leanFocus').value.trim() : '' }) });
     const out = await r.json();
     if (out.error) throw new Error(out.error);
     loadSessions();
-    const f = { id: out.id, line: state.cut, selection: state.selection, offset: state.offset, question: q, model: $('#model').value, created: Date.now() / 1000, source: state.forkParent };
+    const f = { id: out.id, line: state.cut, selection: state.selection, offset: state.offset, question: q, model: $('#model').value, created: Date.now() / 1000, source: state.forkParent, lean: out.lean || null };
     if (!state.forkPath) {
       state.forks.push(f);
       const msgEl = document.querySelector(`#transcript .msg[data-line="${state.cut}"]`);
@@ -1364,12 +1430,12 @@ function fillCard(c, n) {
     + (n.id === tree.main && tree.main !== tree.current ? '<span class="tc-flag main" title="the session open on the main screen (the current node is the thread open beside it)">▣ main</span>' : '')
     + (n.running ? '<span class="tc-flag run" title="a run is active">● running</span>' : '')
     + (n.last_run_failed ? `<span class="tc-flag fail" title="last run: ${esc(n.last_run_status)}">✗ failed</span>` : '');
-  const kind = n.parent_id ? `fork${n.cut_line != null ? ' · cut L' + n.cut_line : ''}` : 'root';
+  const kind = n.parent_id ? `fork${n.cut_line != null ? ' · cut L' + n.cut_line : ''}${n.lean ? ' · lean' : ''}` : 'root';
   el.querySelector('.tc-sum').innerHTML = `
     <div class="tc-head"><span class="tc-kind">${kind}</span><span class="tc-flags">${flags}</span></div>
     <div class="tc-title" title="${esc(n.title)}">${esc(n.title)}</div>
     <div class="tc-meta" title="last interacted: ${esc(fmtFull(n.last_interacted_at))}\neffective (incl. forks): ${esc(fmtFull(n.effective_last_interacted_at))}">
-      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${ctxGauge(n.usage)}</div>
+      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${leanTag(n.lean)}${ctxGauge(n.usage)}</div>
     ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
     ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
   el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';
@@ -1609,17 +1675,30 @@ function cardFork(p) {
   box.innerHTML = `<div class="hint">fork from the highlighted passage</div><div class="quote"></div>
     <textarea id="tcfk-${c.id}" placeholder="Your question about this passage… (⌘⏎) Paste or drop images."></textarea>
     <div class="attach" id="tcfk-${c.id}Attach"></div>
+    <div class="lean-opts lean-mini" hidden><label class="opt lean"><input type="checkbox" class="leanOn"><b>Lean</b><span class="n"></span></label><input type="text" class="focus" placeholder="Keep in detail (optional)" hidden></div>
     <div class="row"><button class="btn primary" data-f="go">Ask here</button><button class="btn" data-f="cancel">Cancel</button><select class="permPick"></select><select class="modelPick"></select></div>`;
   box.querySelector('.quote').textContent = p.text;
   const perm = box.querySelector('.permPick'), model = box.querySelector('.modelPick');
   perm.innerHTML = $('#continuePerm').innerHTML; model.innerHTML = $('#continueModel').innerHTML;
   perm.value = $('#perm').value; setSelect(model, $('#model').value);
   const ta = box.querySelector('textarea'); wireAttach(ta);
+  const mini = box.querySelector('.lean-mini'), leanOn = mini.querySelector('.leanOn'), focus = mini.querySelector('.focus');
+  let est = null;
+  const syncMini = () => { mini.querySelector('.opt').classList.toggle('on', leanOn.checked); focus.hidden = !leanOn.checked; treeLayout(); };
+  leanOn.onchange = syncMini;
+  loadLeanEstimate(c.id, p.line).then(e => {
+    if (!e || !e.offer_lean || box.hidden) return;
+    est = e; mini.hidden = false; leanOn.checked = e.default_lean;
+    mini.querySelector('.n').textContent = `~${fmtTok(e.lean_start)} instead of ${fmtTok(e.inherits)} tokens`;
+    mini.querySelector('.opt').title = leanHint(e); syncMini();
+  });
   const go = async () => {
     const q = ta.value.trim(); if (!q) { ta.focus(); return; }
-    const b = box.querySelector('[data-f=go]'); b.disabled = true; b.textContent = 'Forking…';
+    const lean = !!(est && leanOn.checked);
+    const b = box.querySelector('[data-f=go]'); b.disabled = true; b.textContent = lean ? 'Summarising…' : 'Forking…';
+    if (lean) setCardStatus(c, `Summarising ${fmtTok(est.inherits)} tokens of history… (about a minute)`, 'work');
     const { out } = await postJSON('/api/fork', { path: p.path, line: p.line, uuid: p.uuid, selection: p.text, offset: p.offset, role: p.role,
-      question: q, launch: 'inline', model: model.value, perm: perm.value, images: takeImages(ta.id) });
+      question: q, launch: 'inline', model: model.value, perm: perm.value, images: takeImages(ta.id), lean, focus: lean ? focus.value.trim() : '' });
     if (out.error) { b.disabled = false; b.textContent = 'Ask here'; setCardStatus(c, '✗ ' + out.error, 'err'); return; }
     box.hidden = true; box.innerHTML = ''; syncWide(c);
     setCardStatus(c, `✓ forked as ${out.id.slice(0, 8)}… (new card below)`, '');

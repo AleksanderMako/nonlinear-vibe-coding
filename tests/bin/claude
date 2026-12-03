@@ -37,8 +37,14 @@ with open(path, "a", encoding="utf-8") as f:
                                     "content": [{"type": "text", "text": "FAKE REPLY to: " + prompt[-60:]}],
                                     "usage": {"input_tokens": 3, "output_tokens": 4}}}) + "\n")
 code = int(os.environ.get("FAKE_CLAUDE_EXIT", "0"))
+# A summariser call (forks/providers/claude_code/summarizer.py) carries --system-prompt: answer with a summary.
+if "--system-prompt" in args:
+    words = " ".join(f"w{i}" for i in range(int(os.environ.get("FAKE_SUMMARY_WORDS", "130"))))
+    result = "\n".join(f"{n}. Section {n}\n" + ("FAKE SUMMARY (%d chars): " % len(prompt) if n == 1 else "") + words for n in range(1, 9))
+else:
+    result = "FAKE"
 print(json.dumps({"type": "result", "subtype": "success" if code == 0 else "error_during_execution", "is_error": code != 0,
-                  "total_cost_usd": float(os.environ.get("FAKE_CLAUDE_COST", "0.0012")), "duration_ms": 10, "duration_api_ms": 5, "num_turns": 1, "result": "FAKE"}), flush=True)
+                  "total_cost_usd": float(os.environ.get("FAKE_CLAUDE_COST", "0.0012")), "duration_ms": 10, "duration_api_ms": 5, "num_turns": 1, "result": result}), flush=True)
 if code:
     print("fake failure", file=sys.stderr)
 sys.exit(code)

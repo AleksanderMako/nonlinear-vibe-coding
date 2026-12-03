@@ -205,7 +205,7 @@ def test_views_survive_export_restore(env, scanned):
 
 
 def test_migration_version(conn):
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
     assert "view_event" in [r[0] for r in conn.execute("SELECT name FROM v_app_tables")]
 
 

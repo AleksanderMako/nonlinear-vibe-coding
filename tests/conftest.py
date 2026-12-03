@@ -48,6 +48,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("FAKE_CLAUDE_SLEEP", raising=False)
     monkeypatch.delenv("FAKE_CLAUDE_EXIT", raising=False)
     monkeypatch.delenv("FAKE_CLAUDE_COST", raising=False)
+    monkeypatch.delenv("FAKE_SUMMARY_WORDS", raising=False)
     monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
     from forks.providers.claude_code import models as cc_models
     cc_models.reset()   # the model-table cache is per process; every env starts afresh
