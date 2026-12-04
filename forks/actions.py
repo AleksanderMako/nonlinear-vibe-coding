@@ -11,7 +11,7 @@ import os
 import re
 import uuid
 
-from . import config, db, runs, summarize
+from . import config, db, merge, runs, summarize
 from .providers.claude_code import fork as cc_fork, ingest as cc_ingest, paths, runner
 
 
@@ -398,15 +398,18 @@ def ask(conn, mgr, body, kind):
     cwd = session_cwd(conn, sid)
     tpath = cc_ingest.session_file_path(conn, sid)
     with db.write(conn):
+        # docs/features/merge-back.md: pending merges into this session go ahead of the question, consumed by this insert
+        prompt, merged = merge.take(conn, sid, question)
         prompt_id = conn.execute("""INSERT INTO app_prompt (session_id, kind, template, question, composed_text)
                                     VALUES (?, ?, 'verbatim', ?, ?) RETURNING prompt_id""",
-                                 (sid, kind, question, question)).fetchone()[0]
+                                 (sid, kind, question, prompt)).fetchone()[0]
+        merge.mark_used(conn, merged, prompt_id)
         _pref(conn, sid, model, preset, "inline")
         post = _launch(conn, mgr, sid=sid, prompt_id=prompt_id, target="inline", mode="resume", model=model, preset=preset,
-                       cwd=cwd, prompt=question, image_blocks=image_blocks, transcript_path=tpath,
+                       cwd=cwd, prompt=prompt, image_blocks=image_blocks, transcript_path=tpath,
                        add_dirs=session_dirs(conn, sid, cwd))
     res = post()
-    return {"ok": True, "id": sid, "run_id": res.get("run_id")}
+    return {"ok": True, "id": sid, "run_id": res.get("run_id"), "merged": merged}
 
 
 def open_in_terminal(conn, mgr, body):

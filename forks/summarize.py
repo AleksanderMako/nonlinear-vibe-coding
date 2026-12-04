@@ -14,6 +14,10 @@ apart so that each can change alone:
   decide          the rule: offered when the lean start is at most half of what a full fork would
                   inherit, preselected at a fifth.
 
+The same registry serves merge back (docs/features/merge-back.md): Focus.kind says what the summary is for
+("lean": the history before a cut, for a new thread; "merge": what a thread concluded, for its parent), and
+render_prefix(own_only=True) renders a thread's own messages. An implementation still only implements summarize().
+
 The Claude Code implementation (forks/providers/claude_code/summarizer.py) registers itself when this
 module is imported.
 """
@@ -63,6 +67,7 @@ class Focus:
     question: str = ""
     role: str = "assistant"   # who wrote the selected passage
     hint: str = ""            # "keep in detail": the user's steer
+    kind: str = "lean"        # "lean" (history for a new thread) | "merge" (a thread's result for its parent)
 
 
 @dataclass
@@ -84,13 +89,24 @@ class SummarizeError(Exception):
 # (a model may answer the thread's question instead of summarising; the real run that found this got
 # "LEAN-OK" back). Checked by the fork flow for every implementation.
 MIN_WORDS = 120
+MERGE_MIN_WORDS = 30       # a merge summary is free-form plain text: only its length (headings aside) is checked
 SECTION_RE = re.compile(r"(?:^|\n)\W{0,6}([1-8])\.\s", re.M)
+HEADING_RE = re.compile(r"^\W{0,6}\d{1,2}\.\s+(?:\S+\s*){1,5}$")   # a numbered line of at most five words
+KINDS = ("lean", "merge")
 
 
-def validate(summary, prefix=None):
-    """Raise SummarizeError unless the text looks like a summary in the contract's shape."""
+def validate(summary, prefix=None, kind="lean"):
+    """Raise SummarizeError unless the text looks like a summary in the contract's shape for its kind."""
     text = (summary.text if isinstance(summary, Summary) else summary or "").strip()
     words = len(text.split())
+    if kind == "merge":
+        # headings ("2. Findings") are not content: count the words of the other lines
+        words = sum(len(ln.split()) for ln in text.splitlines() if not HEADING_RE.match(ln))
+        if words < MERGE_MIN_WORDS:
+            head = text[:80].replace("\n", " ")
+            raise SummarizeError(f"the summariser did not return a summary ({words} words, at least {MERGE_MIN_WORDS} "
+                                 f"expected): \"{head}{'…' if len(text) > 80 else ''}\"")
+        return
     sections = set(SECTION_RE.findall(text))
     if words < MIN_WORDS or len(sections) < 3:
         head = text[:80].replace("\n", " ")
@@ -100,8 +116,9 @@ def validate(summary, prefix=None):
 
 class Summarizer:
     """One way of turning a Prefix into a Summary. Subclasses set key and label and implement summarize.
-    Contract for the text: the eight numbered sections of the built-in prompt (validate() checks the shape),
-    plain text, nothing addressed to the user."""
+    Contract for the text, by focus.kind: "lean", the eight numbered sections of the built-in prompt; "merge",
+    what the thread concluded in a few hundred words. Plain text, nothing addressed to the user (validate()
+    checks the shape)."""
     key = ""
     label = ""
 
@@ -213,19 +230,22 @@ def _cut_text(text, head=TOOL_HEAD, tail=TOOL_TAIL):
     return f"{text[:head]}\n[… {len(text) - head - tail:,} characters omitted …]\n{text[-tail:]}"
 
 
-def render_prefix(conn, session_id, cut_seq):
+def render_prefix(conn, session_id, cut_seq=None, own_only=False):
     """The session's main-thread messages up to and including the cut, as text for a summariser:
     prompts and replies in full, thinking left out, each tool call as one line, tool results cut to a
-    head and a tail, earlier compaction summaries in full."""
+    head and a tail, earlier compaction summaries in full. own_only: only the session's own messages (a
+    fork's, after its inherited prefix); with cut_seq None, through the last message (merge back)."""
     from . import present
-    rows = conn.execute("""
+    cut = cut_seq if cut_seq is not None else 1 << 62
+    rows = conn.execute(f"""
         SELECT m.seq, m.role, m.entry_id, b.position, b.block_type, b.text, b.tool_name, b.input_json, b.is_error
         FROM v_message m
         JOIN v_block b ON b.entry_id = m.entry_id
         LEFT JOIN cc_entry ce ON ce.entry_id = m.entry_id
         WHERE m.session_id = ? AND m.seq <= ? AND coalesce(ce.is_sidechain, 0) = 0 AND m.role <> 'meta'
+          {"AND m.inherited = 0" if own_only else ""}
           AND m.entry_id NOT IN (SELECT entry_id FROM v_redundant_marker_entry)
-        ORDER BY m.seq, b.position""", (session_id, cut_seq)).fetchall()
+        ORDER BY m.seq, b.position""", (session_id, cut)).fetchall()
     parts, cur_id, n = [], None, 0
     for r in rows:
         if r["entry_id"] != cur_id:
@@ -248,8 +268,10 @@ def render_prefix(conn, session_id, cut_seq):
         elif bt == "image":
             parts.append("[image]\n")
     text = _WS_RE.sub("\n", "".join(parts)).strip()
+    if cut_seq is None:
+        cut_seq = rows[-1]["seq"] if rows else 0
     return Prefix(session_id=session_id, cut_seq=cut_seq, text=text, chars=len(text), messages=n,
-                  tokens_at_cut=context_at(conn, session_id, cut_seq))
+                  tokens_at_cut=context_at(conn, session_id, cut))
 
 
 # The built-in summariser registers itself; importing it here keeps the registry complete for callers.

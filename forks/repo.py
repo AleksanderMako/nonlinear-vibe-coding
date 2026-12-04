@@ -155,6 +155,8 @@ def list_sessions(conn):
                                UNION SELECT session_id FROM session_pref)""")}
     first = {r[0]: r[1] for r in conn.execute("SELECT session_id, first_prompt FROM v_session_title")}
     use = usages(conn)
+    from . import merge
+    mstates = merge.states(conn)
     out = []
     for r in rows:
         fork = forks.get(r["session_id"])
@@ -175,6 +177,7 @@ def list_sessions(conn):
             "last_interacted_at": _epoch(r["last_interacted_at"]),
             "effective_last_interacted_at": _epoch(r["effective_last_interacted_at"]),
             "usage": use.get(r["session_id"]),
+            "merges": mstates.get(r["session_id"]) or dict(merge.NONE),
         })
     # Most recently prompted first, a parent where its most recently prompted descendant would be
     # (feature: last-interacted ordering); ties (and unknowns, last) by mtime. Opening a session
@@ -377,6 +380,8 @@ def thread_view(conn, session_id):
     data = {"fork": f, "messages": msgs, "forks": chips(conn, session_id), "usage": usage(conn, session_id),
             "crumbs": [{"id": c["session_id"], "title": present.short_title(c["title"])} for c in breadcrumbs(conn, session_id)]}
     data.update(activity(conn, session_id))
+    from . import merge
+    data["merges"] = merge.state(conn, session_id)
     return data
 
 
@@ -586,6 +591,8 @@ def tree(conn, session_id):
         WHERE l.session_id IN ({marks})""", ids)}
     use = usages(conn)
     lean_by = leans(conn)
+    from . import merge
+    mstates = merge.states(conn)
     nodes = {}
     for sid in ids:
         r = rows.get(sid)
@@ -621,6 +628,7 @@ def tree(conn, session_id):
             "cut_line": r["cut_seq"], "depth": r["depth"] or 0,
             "last_message_at": _epoch(r["last_activity_at"]),
             "usage": use.get(sid), "lean": lean_by.get(sid),
+            "merges": mstates.get(sid) or dict(merge.NONE),
         }
     kids = {}
     for n in nodes.values():

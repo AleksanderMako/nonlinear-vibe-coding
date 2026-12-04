@@ -14,7 +14,7 @@ import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from forks import actions, db, repo, summarize
+from forks import actions, db, merge, repo, summarize
 from forks.providers.claude_code import ingest as cc_ingest, paths
 from forks.service import Service
 
@@ -161,6 +161,8 @@ class Handler(SimpleHTTPRequestHandler):
                 h["scheduler_error"] = SERVICE.scheduler.last_error if SERVICE and SERVICE.scheduler else None
                 h["startup"] = SERVICE.startup if SERVICE else None
                 return self.send_json(h)
+            if u.path == "/api/merges":   # docs/features/merge-back.md: merges into a session
+                return self.send_json(merge.listing(conn, _session_id_from(q)))
             if u.path == "/api/costs":
                 return self.send_json(repo.costs(conn, _session_id_from(q)))
             if u.path == "/api/runs":
@@ -197,6 +199,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(actions.ask(conn, mgr, body, "continue"))
             if u.path == "/api/thread/ask":
                 return self.send_json(actions.ask(conn, mgr, body, "thread_follow_up"))
+            if u.path == "/api/merge":    # docs/features/merge-back.md
+                return self.send_json(merge.create(conn, body))
+            if u.path == "/api/merge/dismiss":
+                return self.send_json(merge.dismiss(conn, body))
             if u.path == "/api/thread/open":
                 return self.send_json(actions.open_in_terminal(conn, mgr, body))
             if u.path == "/api/view":

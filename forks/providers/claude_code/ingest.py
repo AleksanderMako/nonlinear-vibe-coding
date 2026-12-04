@@ -253,6 +253,10 @@ class Ingester:
             self.skip_sids = {r[0] for r in conn.execute("SELECT native_session_id FROM lean_summary")}
         except sqlite3.OperationalError:   # a database from before migration 0007 (tests of older migrations)
             self.skip_sids = set()
+        try:   # and those of the merge-back summariser (docs/features/merge-back.md)
+            self.skip_sids |= {r[0] for r in conn.execute("SELECT native_session_id FROM merge WHERE native_session_id IS NOT NULL")}
+        except sqlite3.OperationalError:   # before migration 0008
+            pass
         self._load_rules()
 
     # -------------------------------------------------------------- helpers

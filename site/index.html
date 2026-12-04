@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Treeline shows your Claude Code sessions as a tree: fork from any passage, start threads lean, merge findings back. Local, open source.">
+<meta property="og:title" content="Treeline">
+<meta property="og:description" content="Your Claude Code sessions are trees, not transcripts.">
+<!-- Landing page for Treeline (docs: README.md). Static: deploy as is (GitHub Pages works). Set CONFIG at the bottom. -->
+<title>Treeline</title>
+</head>
+<body>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap">
+<style>
+  /* Layout: one 1040px column; the hero pairs the thesis with a drawn session tree, then four feature
+     panels, three "how it works" columns, the signup band, the footer. Dark by choice: it is the app's own look. */
+  :root {
+    --bg: #07090f; --panel: #0d1222; --panel2: #111627; --border: #1b2340; --line: #2a3560;
+    --text: #dfe7ff; --muted: #8e9bc4; --cyan: #00f0ff; --acid: #c6ff00; --magenta: #ff2bd6;
+    --display: "Rajdhani", "Inter", system-ui, sans-serif; --mono: "Share Tech Mono", ui-monospace, Menlo, monospace;
+    --cut: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+    color-scheme: dark;
+  }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--display); font-size: 18px; line-height: 1.5; font-weight: 500;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0;
+    background-image: linear-gradient(rgba(0,240,255,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(0,240,255,.035) 1px, transparent 1px); background-size: 48px 48px; }
+  a { color: var(--cyan); }
+  .wrap { max-width: 1040px; margin: 0 auto; }
+  nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: .3em; text-transform: uppercase; font-size: 14px; color: var(--cyan); text-decoration: none; }
+  .brand i { width: 14px; height: 14px; background: var(--acid); clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+  nav .links { display: flex; gap: 18px; font-family: var(--mono); font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+  nav .links a { color: var(--muted); text-decoration: none; }
+  nav .links a:hover { color: var(--cyan); }
+  .eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .25em; text-transform: uppercase; color: var(--magenta); margin: 0 0 14px; }
+  h1, h2, h3 { text-wrap: balance; margin: 0; line-height: 1.05; font-weight: 700; }
+  h1 { font-size: clamp(40px, 6.2vw, 68px); letter-spacing: -.01em; }
+  h1 em { font-style: normal; color: var(--acid); }
+  h2 { font-size: clamp(28px, 4vw, 40px); margin-bottom: 10px; }
+  h3 { font-size: 21px; margin-bottom: 6px; }
+  p { margin: 0; }
+  .lede { color: var(--muted); font-size: 20px; max-width: 34em; margin-top: 18px; }
+  .hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 36px; align-items: center; padding-block: 36px 60px; }
+  .hero > div { min-width: 0; }
+  .ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+  .btn { display: inline-block; padding: 11px 22px; font-family: var(--display); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 13px; text-decoration: none; cursor: pointer; border: 1px solid var(--cyan); color: var(--cyan); background: transparent; clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); transition: background .15s, color .15s; }
+  .btn:hover, .btn:focus-visible { background: rgba(0,240,255,.12); outline: none; }
+  .btn.primary { background: var(--magenta); border-color: var(--magenta); color: #000; }
+  .btn.primary:hover, .btn.primary:focus-visible { background: #ff5ee1; }
+  .tree { width: 100%; max-width: 100%; height: auto; display: block; }
+  .tree text { font-family: var(--mono); }
+  .tree .t { font-family: var(--display); font-weight: 700; }
+  section { padding-block: 48px; border-top: 1px solid var(--border); }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 26px; }
+  .card { background: linear-gradient(135deg, #0d1222, var(--panel)); border: 1px solid rgba(0,240,255,.35); clip-path: var(--cut); padding: 22px 24px 20px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .card p { color: var(--muted); font-size: 17px; }
+  .card code, .how code { font-family: var(--mono); font-size: 12.5px; color: var(--acid); background: rgba(198,255,0,.07); border: 1px dashed rgba(198,255,0,.35); padding: 6px 10px; display: block; white-space: pre-wrap; word-break: break-word; margin-top: auto; }
+  .gauge { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 12px; color: var(--cyan); }
+  .gauge i { width: 54px; height: 6px; background: var(--border); position: relative; }
+  .gauge i::after { content: ""; position: absolute; inset: 0; width: 42%; background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
+  .how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; margin-top: 26px; }
+  .how > div { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .how p { color: var(--muted); font-size: 17px; }
+  .how .n { font-family: var(--mono); font-size: 11px; letter-spacing: .25em; color: var(--cyan); }
+  .signup { background: linear-gradient(135deg, #1a0c24, var(--panel)); border: 1px solid rgba(255,43,214,.55); clip-path: var(--cut); padding: 34px 32px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px; align-items: center; margin-top: 26px; }
+  .signup > div { min-width: 0; }
+  .signup p { color: var(--muted); font-size: 17px; margin-top: 8px; }
+  form.sub { display: flex; flex-direction: column; gap: 10px; }
+  form.sub .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  form.sub label { font-family: var(--mono); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--cyan); }
+  form.sub input[type=email] { flex: 1 1 220px; min-width: 0; padding: 11px 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-family: var(--mono); font-size: 14px; outline: none; clip-path: var(--cut); }
+  form.sub input[type=email]:focus { border-color: var(--cyan); box-shadow: inset 0 0 12px rgba(0,240,255,.12); }
+  form.sub .fine { font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: .03em; }
+  form.sub .msg { font-family: var(--mono); font-size: 12.5px; color: var(--acid); min-height: 1.2em; }
+  footer { border-top: 1px solid var(--border); padding-block: 28px 40px; display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: space-between; font-family: var(--mono); font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+  footer a { color: var(--muted); text-decoration: none; }
+  footer a:hover { color: var(--cyan); }
+  @media (max-width: 760px) {
+    body { font-size: 17px; }
+    .hero, .grid, .how, .signup { grid-template-columns: minmax(0, 1fr); }
+    .hero { padding-block: 16px 40px; }
+    nav .links { display: none; }
+    .signup { padding: 26px 20px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .tree .pulse { animation: pulse 2.4s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: .55 } 50% { opacity: 1 } }
+  }
+</style>
+
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#top"><i></i>Treeline</a>
+    <div class="links"><a href="#features">Features</a><a href="#how">How it works</a><a href="#notes">Release notes</a><a href="https://github.com/" data-cfg="github">GitHub</a></div>
+  </nav>
+
+  <header class="hero" id="top">
+    <div>
+      <p class="eyebrow">Open source · runs on your Mac · for Claude Code</p>
+      <h1>Your Claude Code sessions are <em>trees</em>, not transcripts.</h1>
+      <p class="lede">Treeline shows every session as a tree. Fork a thread from any passage, start it lean when the history is heavy, and merge what it finds back into the parent. It reads the transcripts Claude Code already writes. Nothing leaves your machine.</p>
+      <div class="ctas"><a class="btn primary" href="#notes">Get the release notes</a><a class="btn" href="https://github.com/" data-cfg="github">View on GitHub</a></div>
+    </div>
+    <svg class="tree" viewBox="0 0 640 420" role="img" aria-label="A session tree: a root session with three forks, one of them lean, and a merge back into the root">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d1222"/><stop offset="1" stop-color="#111627"/></linearGradient>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c6ff00"/></marker>
+      </defs>
+      <!-- edges -->
+      <g fill="none" stroke="rgba(0,240,255,.55)" stroke-width="1.6">
+        <path d="M320 92 C320 130 110 110 110 150"/>
+        <path d="M320 92 C320 130 320 110 320 150"/>
+        <path d="M320 92 C320 130 530 110 530 150"/>
+        <path d="M110 236 C110 270 60 250 60 290"/>
+        <path d="M110 236 C110 270 180 250 180 290"/>
+      </g>
+      <!-- merge back: from the right fork to the root -->
+      <path class="pulse" d="M590 150 C600 110 560 60 470 40" fill="none" stroke="#c6ff00" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+      <text x="548" y="78" fill="#c6ff00" font-size="10" letter-spacing="2">MERGE</text>
+      <!-- root -->
+      <g transform="translate(220 20)">
+        <rect width="200" height="72" fill="url(#g)" stroke="rgba(255,43,214,.7)"/>
+        <text x="12" y="18" fill="#ff2bd6" font-size="9" letter-spacing="2">ROOT</text>
+        <text class="t" x="12" y="40" fill="#dfe7ff" font-size="15">GTM container ID lookup</text>
+        <rect x="12" y="52" width="54" height="5" fill="#1b2340"/><rect x="12" y="52" width="23" height="5" fill="#00f0ff"/>
+        <text x="72" y="57" fill="#00f0ff" font-size="9">42%  422k/1M · $14.64</text>
+      </g>
+      <!-- row 2 -->
+      <g transform="translate(20 150)">
+        <rect width="180" height="86" fill="url(#g)" stroke="rgba(0,240,255,.45)"/>
+        <text x="12" y="18" fill="#00f0ff" font-size="9" letter-spacing="2">FORK · CUT L174</text>
+        <text class="t" x="12" y="40" fill="#dfe7ff" font-size="14">which URL do you mean</text>
+        <text class="t" x="12" y="56" fill="#dfe7ff" font-size="14">here, exactly?</text>
+        <text x="12" y="74" fill="#8e9bc4" font-size="9">10:47 · 5 threads ›</text>
+      </g>
+      <g transform="translate(230 150)">
+        <rect width="180" height="86" fill="url(#g)" stroke="rgba(0,240,255,.45)"/>
+        <text x="12" y="18" fill="#00f0ff" font-size="9" letter-spacing="2">FORK · LEAN</text>
+        <text class="t" x="12" y="40" fill="#dfe7ff" font-size="14">design the migration</text>
+        <text class="t" x="12" y="56" fill="#dfe7ff" font-size="14">from here</text>
+        <rect x="12" y="64" width="34" height="11" fill="#c6ff00"/><text x="16" y="73" fill="#000" font-size="8" letter-spacing="1">LEAN</text>
+        <text x="52" y="73" fill="#8e9bc4" font-size="9">from 422k → 45k</text>
+      </g>
+      <g transform="translate(440 150)">
+        <rect width="180" height="86" fill="url(#g)" stroke="rgba(198,255,0,.6)" stroke-dasharray="4 3"/>
+        <text x="12" y="18" fill="#00f0ff" font-size="9" letter-spacing="2">FORK · CUT L203</text>
+        <text class="t" x="12" y="40" fill="#dfe7ff" font-size="14">why are these broken?</text>
+        <rect x="12" y="50" width="48" height="11" fill="#c6ff00"/><text x="16" y="59" fill="#000" font-size="8" letter-spacing="1">MERGED</text>
+        <text x="12" y="76" fill="#8e9bc4" font-size="9">last reply → parent's next prompt</text>
+      </g>
+      <!-- row 3 -->
+      <g transform="translate(0 290)">
+        <rect width="120" height="62" fill="url(#g)" stroke="rgba(0,240,255,.45)"/>
+        <text x="10" y="16" fill="#00f0ff" font-size="9" letter-spacing="2">FORK</text>
+        <text class="t" x="10" y="36" fill="#dfe7ff" font-size="13">check the json</text>
+        <text x="10" y="52" fill="#8e9bc4" font-size="9">31 msgs · 7%</text>
+      </g>
+      <g transform="translate(130 290)">
+        <rect width="120" height="62" fill="url(#g)" stroke="#c6ff00"/>
+        <text x="10" y="16" fill="#c6ff00" font-size="9" letter-spacing="2">◉ CURRENT</text>
+        <text class="t" x="10" y="36" fill="#dfe7ff" font-size="13">what is this?</text>
+        <text x="10" y="52" fill="#8e9bc4" font-size="9">● running</text>
+      </g>
+      <text x="0" y="400" fill="#8e9bc4" font-size="9" letter-spacing="1.5">DRAG: PAN · WHEEL: ZOOM · T / ESC: CLOSE</text>
+    </svg>
+  </header>
+
+  <section id="features">
+    <p class="eyebrow">What it does</p>
+    <h2>Branch where the conversation branches.</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Fork from a highlight</h3>
+        <p>Select a passage in any reply and ask about it. The thread is a real Claude session that starts with the conversation up to that point, and it appears as a card under its parent with the passage it grew from.</p>
+        <code>fork · cut L174 · "which URL do you mean here"</code>
+      </div>
+      <div class="card">
+        <h3>Lean forks</h3>
+        <p>When the parent is heavy, the thread starts from a summary of the history instead of a copy of it, with the last exchange kept verbatim and your passage quoted. Offered only when it actually shrinks the context, and it says by how much.</p>
+        <code>Full history · inherits 121k tokens
+Lean · starts at ~45k</code>
+      </div>
+      <div class="card">
+        <h3>Merge back</h3>
+        <p>One click on a thread queues its result on the parent. The parent's next prompt carries it, headed with the thread's name and the passage it started from, so the transcript shows where every finding came from.</p>
+        <code>Findings merged from the thread "why are these broken?"
+(started from the passage: "all four put Google's…"):</code>
+      </div>
+      <div class="card">
+        <h3>Context and cost, measured</h3>
+        <p>Every session shows how full its context is against the model's real window, read from Claude Code itself, with compactions and what it cost so far. A fork counts the history it inherits. You see a chat getting heavy before it gets slow.</p>
+        <span class="gauge"><i></i>42% <span style="color:var(--muted)">422k/1M · 2 compactions · $14.64</span></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <p class="eyebrow">How it works</p>
+    <h2>Local, inspectable, yours.</h2>
+    <div class="how">
+      <div><span class="n">01</span><h3>Reads what Claude Code writes</h3><p>Treeline watches the transcript files in <code style="display:inline;margin:0;padding:1px 6px">~/.claude</code>. Sessions you ran in the terminal appear alongside the ones you started from the app.</p></div>
+      <div><span class="n">02</span><h3>One SQLite file</h3><p>Every message, tool call, command, token count and cost lands in one database you can open in any SQL client. The tree, the gauges and the search are queries over it.</p></div>
+      <div><span class="n">03</span><h3>Runs your own claude</h3><p>Forks and follow-ups run through the CLI you already have, with your login and your permission settings. No API key, no account, no server. Nothing leaves your machine.</p></div>
+    </div>
+  </section>
+
+  <section id="notes">
+    <div class="signup">
+      <div>
+        <p class="eyebrow">Release notes</p>
+        <h2>Hear when there is something to say.</h2>
+        <p>A short note when a release ships. No onboarding sequence, no tracking pixels, unsubscribe in one click.</p>
+      </div>
+      <form class="sub" id="subscribe" method="post" target="_blank" data-buttondown="treeline">
+        <label for="email">Email</label>
+        <div class="row"><input id="email" name="email" type="email" required placeholder="you@example.com" autocomplete="email"><button class="btn primary" type="submit">Subscribe</button></div>
+        <input type="hidden" name="tag" value="treeline-site">
+        <div class="msg" id="msg" aria-live="polite"></div>
+        <span class="fine">Delivered by Buttondown. Your address is used for release notes and nothing else.</span>
+      </form>
+    </div>
+  </section>
+
+  <footer>
+    <span>Treeline · MIT licensed · built for people who think in branches</span>
+    <span><a href="https://github.com/" data-cfg="github">GitHub</a> · <a href="#top">Top</a></span>
+  </footer>
+</div>
+
+<script>
+  // Site configuration: set these two and nothing else needs to change.
+  const CONFIG = { github: "https://github.com/", buttondown: "treeline" };
+  document.querySelectorAll('[data-cfg=github]').forEach(a => a.href = CONFIG.github);
+  const form = document.getElementById('subscribe');
+  form.action = 'https://buttondown.com/api/emails/embed-subscribe/' + CONFIG.buttondown;
+  form.addEventListener('submit', e => {
+    const msg = document.getElementById('msg');
+    if (window.claude) {   // the preview on claude.ai cannot post to other sites; the deployed page can
+      e.preventDefault();
+      msg.textContent = 'Preview only. On the published site this subscribes ' + document.getElementById('email').value + ' through Buttondown.';
+      return;
+    }
+    msg.textContent = 'Opening Buttondown to confirm your subscription…';
+  });
+</script>
+</body>
+</html>

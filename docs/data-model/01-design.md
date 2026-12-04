@@ -347,6 +347,12 @@ Table added by migration 0007 (`docs/features/lean-fork.md`): `lean_summary`, on
 summarising call behind a lean fork (the headless session it used, parent and cut, the
 fork once created, summariser key, model, focus, status, sizes, summary text, cost). A
 fork is lean when its `done` row exists.
+
+Table added by migration 0008 (`docs/features/merge-back.md`): `merge`, one row per merge of a
+thread's result into its parent (thread, parent at merge time, mode `verbatim|summary`, status
+`summarising|pending|used|dismissed|failed`, the text and its word count, for a summary the
+summariser key, model, headless session id, cost and duration or error, and the `app_prompt` it
+went into once used). Index `merge_parent_status (parent_session_id, status)`.
 | `v_main_entry` | main-thread entries with `line_no`, `byte_offset`, `inherited` |
 | `v_message` | what the transcript/thread panels render (ui_role, model, request id, API error) |
 | `v_session_title` | title candidates and the effective title with its source |

@@ -178,6 +178,34 @@ records which one made it; `lean_summarizer` and `lean_summary_model` in
 `POST /api/settings` pick the implementation and the model (default `sonnet`).
 See `docs/features/lean-fork.md`.
 
+## Merge back
+
+A thread usually ends with an answer the parent needs. **Merge ▾** on the
+thread panel's header (or on a fork's card in the tree) queues it for the
+parent: "Merge last reply" takes the thread's last reply word for word (no
+model call), "Merge a summary" has the lean-fork summariser write what the
+thread concluded (one headless call, same `lean_summarizer` /
+`lean_summary_model` settings). The parent's composer (the main one, or the
+thread panel's follow-up box when the parent is itself a thread) then shows a
+strip of chips, "will be sent ahead of your next prompt"; hover a chip for its
+text, × to dismiss it. The next prompt you send there starts with one block
+per merge:
+
+```
+Findings merged from the thread "<title>" (started from the passage: "<selection>"):
+
+<text>
+
+---
+
+<your question>
+```
+
+so the parent's transcript shows exactly what came from where. Merging the
+same thread again replaces its pending merge. The parent's row and card carry
+"N to merge" while merges wait; a thread whose merge was sent carries
+"merged". See `docs/features/merge-back.md`.
+
 ## Explore as tree
 
 **Explore as tree** in the header of an open session (shortcut: **T**, when

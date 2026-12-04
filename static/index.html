@@ -174,6 +174,32 @@
   .lean-opts label.opt.lean .n { color: var(--acid); }
   .lean-opts input.focus, #leanFocus { width: 100%; padding: 6px 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 12px; outline: none; font-family: "Share Tech Mono", monospace; }
   .lean-tag { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: #000; background: var(--acid); padding: 0 5px; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; cursor: help; }
+  /* merge back (docs/features/merge-back.md): tags, the Merge control, the strip of pending merges above a composer */
+  .merge-tag { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: #000; background: var(--magenta); padding: 0 5px; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; cursor: help; white-space: nowrap; }
+  .merge-tag.done { background: transparent; color: var(--magenta); box-shadow: inset 0 0 0 1px var(--magenta); }
+  .merge-ctl { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .merge-ctl button { background: none; border: 1px solid var(--border); color: var(--magenta); font: 11px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 8px; cursor: pointer; clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+  .merge-ctl button:hover:not(:disabled) { border-color: var(--magenta); background: rgba(255,0,170,.1); }
+  .merge-ctl button:disabled { opacity: .4; cursor: not-allowed; }
+  .merge-ctl .mmenu[hidden] { display: none; }
+  .tcard .tc-acts { flex-wrap: wrap; }
+  .tcard .tc-acts .merge-ctl { display: contents; }
+  .tcard .tc-acts .merge-ctl[hidden], .tcard .tc-acts .mmenu[hidden] { display: none; }
+  .tcard .tc-acts .mmenu { flex-basis: 100%; display: flex; gap: 6px; }
+  .merge-ctl button { white-space: nowrap; }
+  .tcard .tc-acts .merge-ctl button { color: var(--magenta); }
+  .fork header .merge-ctl { margin-right: 8px; }
+  .fork header .merge-ctl button { font-size: 11px; color: var(--magenta); }
+  .merge-note { font: 11px "Share Tech Mono", monospace; white-space: pre-wrap; word-break: break-word; }
+  .merge-note.ok { color: var(--acid); } .merge-note.err { color: #ff3b5c; } .merge-note.work { color: var(--cyan); }
+  .merge-strip { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 900px; width: 100%; margin: 0 auto; font: 11px "Share Tech Mono", monospace; }
+  .merge-strip[hidden] { display: none; }
+  .merge-strip .lbl { color: var(--muted); }
+  .merge-strip .mchip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--magenta); color: var(--text); padding: 1px 4px 1px 8px; clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); cursor: help; max-width: 340px; }
+  .merge-strip .mchip .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .merge-strip .mchip .k { color: var(--magenta); white-space: nowrap; }
+  .merge-strip .mchip button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+  .merge-strip .mchip button:hover { color: #ff3b5c; }
   .msg.summary { border-style: dashed; opacity: .85; }
   .msg.summary .role span:first-child { color: var(--acid); }
   .row { display: flex; gap: 8px; align-items: center; }
@@ -368,6 +394,7 @@
       <div class="empty">Sessions are listed newest first. Open one, highlight any passage, then fork a new Claude session from that point. Or press + New to start from scratch.</div>
     </div>
     <div class="composer" id="composer">
+      <div class="merge-strip" id="continueMerges" hidden></div>
       <textarea id="continueText" placeholder="Continue this conversation… (⌘⏎) Paste or drop images."></textarea>
       <div class="attach" id="continueTextAttach"></div>
       <div class="row">
@@ -397,7 +424,7 @@
   </section>
 
   <aside class="fork" id="forkPanel">
-    <header><button id="threadBack" title="Back to the parent thread">◂ BACK</button><b id="panelTitle">Fork from here</b><button id="closeFork" title="Close">×</button></header>
+    <header><button id="threadBack" title="Back to the parent thread">◂ BACK</button><b id="panelTitle">Fork from here</b><span class="merge-ctl" id="threadMerge" hidden></span><button id="closeFork" title="Close">×</button></header>
 
     <!-- mode: new fork -->
     <div class="body" id="newMode">
@@ -513,6 +540,7 @@
     <div class="body" id="threadMode" style="display:none">
       <div class="crumbs" id="crumbs"></div>
       <div class="thread-usage" id="threadUsage"></div>
+      <div class="merge-note" id="mergeNote" hidden></div>
       <div>
         <label>Thread on</label>
         <div class="quote" id="threadQuote"></div>
@@ -522,6 +550,7 @@
       <div class="result err" id="threadErr" style="display:none"></div>
     </div>
     <div class="footer" id="threadFooter" style="display:none">
+      <div class="merge-strip" id="followupMerges" hidden></div>
       <textarea id="followup" placeholder="Follow up in this thread… (⌘⏎) Paste or drop images."></textarea>
       <div class="attach" id="followupAttach"></div>
       <div class="row">
@@ -583,6 +612,8 @@ const state = { sessions: [], current: null, data: null, cut: null, selection: '
 // ------------------------------------------------------------ sessions list
 async function loadSessions() {
   const r = await fetch('/api/sessions'); state.sessions = await r.json(); renderList();
+  const cur = state.current && state.sessions.find(x => x.id === state.current.id);
+  if (cur) mergeStrip('#continueMerges', cur.id, cur.merges && cur.merges.pending);
 }
 // Every level is ordered by effective_last_interacted_at (own or any descendant's last prompt:
 // a typed prompt in the transcript or a prompted run started here), newest first; ties by mtime.
@@ -670,7 +701,7 @@ function renderList() {
     d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${leanTag(s.fork && s.fork.lean)}${ctxGauge(s.usage)}</div>`;
+      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${leanTag(s.fork && s.fork.lean)}${mergeTags(s.merges)}${ctxGauge(s.usage)}</div>`;
     d.onclick = () => { navTo(s); if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -701,6 +732,7 @@ async function openSession(s) {
   setSelect($('#continueModel'), (s.fork && s.fork.model) || $('#model').value);
   $('#continuePerm').value = (s.fork && s.fork.perm) || $('#perm').value;
   setComposer(data);
+  mergeStrip('#continueMerges', s.id, null, true);
 }
 
 const sessionQuery = s => s.path ? 'path=' + encodeURIComponent(s.path) : 'id=' + encodeURIComponent(s.id);
@@ -981,6 +1013,7 @@ function showMode(mode) {
   $('#threadMode').style.display = mode === 'thread' ? '' : 'none';
   $('#threadFooter').style.display = mode === 'thread' ? '' : 'none';
   $('#panelTitle').textContent = mode === 'new' ? 'Fork from here' : mode === 'root' ? 'New session' : 'Thread';
+  if (mode !== 'thread') $('#threadMerge').hidden = true;
   $('#app').classList.add('forking');
 }
 
@@ -1066,7 +1099,7 @@ async function sendContinue() {
   state.mainPending = { text: q, images: images.length, sentAt: Date.now() };
   setComposer({ running: true }); appendPendingMain(state.data || {});
   const t = $('#transcript'); t.scrollTop = t.scrollHeight;
-  setTimeout(refreshCurrent, 500); loadSessions();
+  setTimeout(refreshCurrent, 500); loadSessions(); mergeStrip('#continueMerges', state.current.id, null, true);
 }
 $('#continueBtn').onclick = sendContinue;
 $('#continueText').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendContinue(); });
@@ -1122,6 +1155,60 @@ function leanTag(l) {
     + (l.cost_usd != null ? ` for $${l.cost_usd.toFixed(2)}` : '') + `; expected to start at ~${fmtTok(l.predicted_tokens)} tokens`;
   return `<span class="lean-tag" title="${esc(t)}">lean</span>`;
 }
+// ------------------------------------------------------------ merge back (docs/features/merge-back.md)
+function mergeTags(m) {
+  if (!m) return '';
+  let out = '';
+  if (m.pending > 0) out += `<span class="merge-tag" title="${m.pending} thread result${m.pending === 1 ? '' : 's'} will be sent ahead of this session's next prompt">${m.pending} to merge</span>`;
+  if (m.merged_into) { const p = byId()[m.merged_into]; out += `<span class="merge-tag done" title="${esc(`merged into ‹${p ? cleanTitle(p) : m.merged_into.slice(0, 8)}›${m.merged_at ? ' · ' + fmtFull(m.merged_at) : ''}`)}">merged</span>`; }
+  return out;
+}
+// The Merge ▾ control: "Merge last reply" (verbatim) / "Merge a summary" (summary). getId: the thread; report(text, cls).
+function mergeCtl(el, getId, report) {
+  el.innerHTML = `<button class="mbtn" title="Carry this thread's result into its parent's next prompt">Merge ▾</button><span class="mmenu" hidden><button data-m="verbatim" title="The thread's last reply, word for word (no model call)">Merge last reply</button><button data-m="summary" title="A summary of the thread by the lean-fork summariser (a model call, about a minute)">Merge a summary</button></span>`;
+  const menu = el.querySelector('.mmenu');
+  el.querySelector('.mbtn').onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+  menu.querySelectorAll('button').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); menu.hidden = true;
+    const mode = b.dataset.m, btns = el.querySelectorAll('button'); btns.forEach(x => x.disabled = true);
+    report(mode === 'summary' ? 'Summarising…' : 'Merging…', 'work');
+    const { out } = await postJSON('/api/merge', { id: getId(), mode });
+    btns.forEach(x => x.disabled = !!el.dataset.running);
+    if (out.error) { report('✗ ' + out.error, 'err'); return; }
+    const p = byId()[out.parent_id];
+    report(`✓ queued for the next prompt of ‹${p ? cleanTitle(p) : out.parent_id.slice(0, 8)}›` + (out.replaced_merge_id ? ' (replaces the earlier merge)' : ''), 'ok');
+    await loadSessions();
+    if (state.current && state.current.id === out.parent_id) mergeStrip('#continueMerges', out.parent_id, null, true);
+    if (state.thread === out.parent_id) mergeStrip('#followupMerges', out.parent_id, null, true);
+  });
+}
+function setMergeRunning(el, running) {
+  el.dataset.running = running ? '1' : '';
+  el.querySelectorAll('button').forEach(b => { if (b.dataset.t == null) b.dataset.t = b.title; b.disabled = !!running; b.title = running ? 'The thread is still running' : b.dataset.t; });
+}
+function mergeNote(text, cls) { const n = $('#mergeNote'); n.hidden = !text; n.className = 'merge-note' + (cls ? ' ' + cls : ''); n.textContent = text || ''; }
+// The strip above a composer: one chip per pending merge into the session. Fetched when the pending count changes (or force).
+async function mergeStrip(sel, sid, count, force) {
+  const el = $(sel); if (!el || !sid) return;
+  const key = sid + '|' + (count ?? '?');
+  if (!force && el.dataset.key === key) return;
+  el.dataset.key = key;
+  if (!force && count === 0) { el.hidden = true; el.innerHTML = ''; return; }
+  const r = await fetch('/api/merges?id=' + encodeURIComponent(sid)); const m = await r.json();
+  if (m.error || !m.pending || !m.pending.length) { el.hidden = true; el.innerHTML = ''; el.dataset.key = sid + '|0'; return; }
+  el.dataset.key = sid + '|' + m.pending.length;
+  el.innerHTML = '<span class="lbl">will be sent ahead of your next prompt:</span>';
+  m.pending.slice().reverse().forEach(x => {   // oldest first, the order they are sent in
+    const c = document.createElement('span'); c.className = 'mchip'; c.title = x.text || '';
+    c.innerHTML = `<span class="t">${esc(x.thread_title)}</span><span class="k">${x.mode === 'summary' ? 'summary' : 'last reply'} · ${x.words} w</span><button title="Dismiss: do not send this">×</button>`;
+    c.querySelector('button').onclick = async () => {
+      await postJSON('/api/merge/dismiss', { merge_id: x.merge_id });
+      await mergeStrip(sel, sid, null, true); loadSessions();
+    };
+    el.appendChild(c);
+  });
+  el.hidden = false;
+}
 function closeFork() {
   stopPolling();
   $('#app').classList.remove('forking'); state.cut = null; state.thread = null; state.threadStack = []; state.threadPath = null; state.threadQuoteSet = null; state.forkPath = null; state.forkParent = null;
@@ -1136,6 +1223,7 @@ function openThread(id, push) {
   if (push && state.thread && state.thread !== id && !state.threadStack.includes(state.thread)) state.threadStack.push(state.thread);
   state.thread = id; state.threadRendered = ''; state.threadPath = null; state.threadForks = [];
   $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = ''; $('#crumbs').innerHTML = ''; $('#threadUsage').innerHTML = '';
+  $('#mergeNote').hidden = true; $('#threadMerge').hidden = true; $('#followupMerges').hidden = true; delete $('#followupMerges').dataset.key;
   const f = state.forks.find(x => x.id === id);
   if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); $('#threadPerm').value = f.perm || $('#perm').value; }
   document.querySelectorAll('#transcript .chip, #transcript mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
@@ -1189,6 +1277,8 @@ async function pollThread() {
   $('#threadErr').className = 'result ' + (t.error ? 'err' : 'warn');
   $('#threadErr').style.display = t.error || warn ? '' : 'none'; $('#threadErr').textContent = t.error || warn;
   $('#sendFollowup').disabled = t.running;
+  if (t.fork && t.fork.source) { const mc = $('#threadMerge'); if (mc.hidden || mc.dataset.id !== id) { mc.dataset.id = id; mergeCtl(mc, () => state.thread, (txt, cls) => mergeNote(txt, cls)); } mc.hidden = false; setMergeRunning(mc, t.running); }
+  mergeStrip('#followupMerges', id, t.merges && t.merges.pending);
   const chip = document.querySelector(`.chip[data-fork="${id}"]`); if (chip) chip.classList.toggle('running', t.running);
 }
 async function sendFollowup() {
@@ -1197,7 +1287,7 @@ async function sendFollowup() {
   const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value, perm: $('#threadPerm').value, images: takeImages('followup') }) });
   const out = await r.json();
   if (out.error) { $('#threadErr').className = 'result err'; $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
-  $('#followup').value = ''; $('#typing').style.display = ''; pollThread(); loadSessions();
+  $('#followup').value = ''; $('#typing').style.display = ''; pollThread(); loadSessions(); mergeStrip('#followupMerges', state.thread, null, true);
 }
 $('#sendFollowup').onclick = sendFollowup;
 $('#followup').addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') sendFollowup(); });
@@ -1380,7 +1470,7 @@ function renderTree(data) {
 function makeCard(n) {
   const el = document.createElement('div'); el.className = 'tcard'; el.dataset.id = n.id;
   el.innerHTML = `<div class="tc-big"></div><div class="tc-sum"></div>
-    <div class="tc-acts"><button data-a="open" title="Show this session on the main screen">Open</button><button data-a="expand" title="Show the last messages here">Expand ▾</button><button data-a="send" title="Continue this session from here">Send</button></div>
+    <div class="tc-acts"><button data-a="open" title="Show this session on the main screen">Open</button><button data-a="expand" title="Show the last messages here">Expand ▾</button><button data-a="send" title="Continue this session from here">Send</button><span class="merge-ctl" hidden></span></div>
     <div class="tc-exp" hidden><div class="hint"></div><div class="tmsgs"></div></div>
     <div class="tc-fork" hidden></div>
     <div class="tc-send" hidden>
@@ -1397,6 +1487,7 @@ function makeCard(n) {
   perm.value = pref.perm || $('#perm').value; setSelect(model, pref.model || $('#model').value);
   const ta = el.querySelector('textarea'); wireAttach(ta);
   ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') cardSend(c); });
+  if (n.parent_id) { const mc = el.querySelector('.tc-acts .merge-ctl'); mc.hidden = false; mergeCtl(mc, () => c.id, (txt, cls) => { setCardStatus(c, txt, cls); if (cls === 'ok') treePoll(); }); }
   el.addEventListener('click', e => {
     if (e.target.closest('.tc-big')) { treeFocus(c.id); return; }   // zoomed far out: a click zooms in on the card
     const b = e.target.closest('button[data-a]'); if (!b) return;
@@ -1435,11 +1526,12 @@ function fillCard(c, n) {
     <div class="tc-head"><span class="tc-kind">${kind}</span><span class="tc-flags">${flags}</span></div>
     <div class="tc-title" title="${esc(n.title)}">${esc(n.title)}</div>
     <div class="tc-meta" title="last interacted: ${esc(fmtFull(n.last_interacted_at))}\neffective (incl. forks): ${esc(fmtFull(n.effective_last_interacted_at))}">
-      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${leanTag(n.lean)}${ctxGauge(n.usage)}</div>
+      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${leanTag(n.lean)}${mergeTags(n.merges)}${ctxGauge(n.usage)}</div>
     ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
     ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
   el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';
   el.querySelector('.tc-big').innerHTML = '<div>' + flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title) + '</div>';
+  const mc = el.querySelector('.tc-acts .merge-ctl'); if (mc && !mc.hidden) setMergeRunning(mc, n.running);
   if (n.running) setCardStatus(c, 'Claude is working…', 'work');
   else if (!c.sending && el.querySelector('.tc-status.work')) setCardStatus(c, '');
 }
