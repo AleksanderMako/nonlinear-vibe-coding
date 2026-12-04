@@ -1,4 +1,6 @@
 """Schema migrations with yoyo-migrations (design §11.1). Run before any app connection."""
+import contextlib
+import io
 import os
 import sqlite3
 import warnings
@@ -30,7 +32,9 @@ def migrate(path=None, upto=None):
             migrations = read_migrations(MIGRATIONS_DIR)
             if upto:
                 migrations = migrations.filter(lambda m: m.id <= upto)
-            with backend.lock():
+            # yoyo prints the rows of any statement that returns some (ALTER TABLE on a STRICT table does: its
+            # internal check query, migration 0009); keep stdout clean for the JSON the CLI prints.
+            with backend.lock(), contextlib.redirect_stdout(io.StringIO()):
                 pending = backend.to_apply(migrations)
                 backend.apply_migrations(pending)
             applied = [m.id for m in pending]

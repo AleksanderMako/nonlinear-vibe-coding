@@ -198,7 +198,7 @@ def export_app_data(conn, path):
     """Every row of the v_app_tables tables plus what they point at outside the app family."""
     tables = {}
     for t in app_tables(conn):
-        tables[t] = [dict(r) for r in conn.execute(f"SELECT * FROM {t}")]
+        tables[t] = [dict(r) for r in conn.execute(f'SELECT * FROM "{t}"')]  # quoted: "commit" is a keyword
     session_ids = set()
     for t in ("anchor", "app_prompt", "run", "session_pref", "view_event"):
         session_ids |= {r["session_id"] for r in tables.get(t, [])}
@@ -234,6 +234,10 @@ RESTORE_ORDER = ("app_instance", "launch_target", "permission_preset", "permissi
                  "model_price", "anchor", "fork", "app_prompt", "prompt_attachment", "run", "session_pref",
                  "view_event")
 REPLACE_TABLES = {"launch_target", "permission_preset", "permission_preset_args", "app_setting"}
+# Settings that describe this database's own rows (ids), meaningless in a rebuilt one: never restored.
+# The commit-link tables are exported but not restored either: they point at ingest-derived rows (git_repo,
+# tool_call) whose ids a rebuild changes; `python -m forks commits link` / the scan rebuild them.
+LOCAL_SETTINGS = {"commit_link_watermark"}
 
 
 def restore_app_data(conn, path, machine_id):
@@ -269,6 +273,8 @@ def restore_app_data(conn, path, machine_id):
             cols_now = set(_columns(conn, t))
             for r in rows:
                 r = {k: v for k, v in r.items() if k in cols_now}
+                if t == "app_setting" and r.get("key") in LOCAL_SETTINGS:
+                    continue
                 if t == "app_instance":
                     r["machine_id"] = machine_id
                 if t == "prompt_attachment":

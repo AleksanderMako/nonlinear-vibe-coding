@@ -5,7 +5,7 @@ import uuid
 
 import psutil
 
-from . import db
+from . import config, db
 from .ingest import files
 
 HEARTBEAT_S = 10
@@ -46,6 +46,36 @@ def instance_dead(row, now=None):
     return now - hb > DEAD_AFTER_S and not process_alive(row["pid"], row["proc_started_at"])
 
 
+def port_file():
+    """<app data>/port: the port of the running app, for the git hooks (docs/features/commit-link.md)."""
+    return os.path.join(config.app_home(), "port")
+
+
+def write_port_file(port):
+    if not port:
+        return
+    try:
+        os.makedirs(config.app_home(), exist_ok=True)
+        tmp = port_file() + f".tmp-{os.getpid()}"
+        with open(tmp, "w") as f:
+            f.write(f"{int(port)}\n")
+        os.replace(tmp, port_file())
+    except OSError:
+        pass
+
+
+def remove_port_file(port):
+    """On a clean stop: only when the file still names this instance's port (a newer instance may own it)."""
+    if not port:
+        return
+    try:
+        with open(port_file()) as f:
+            if f.read().strip() == str(int(port)):
+                os.remove(port_file())
+    except (OSError, ValueError):
+        pass
+
+
 class Instance:
     def __init__(self, entrypoint, port=None):
         self.instance_id = str(uuid.uuid4())
@@ -67,6 +97,7 @@ class Instance:
         self.port = port
         with db.write(conn):
             conn.execute("UPDATE app_instance SET port = ? WHERE instance_id = ?", (port, self.instance_id))
+        write_port_file(port)
 
     def beat(self, conn):
         with db.write(conn):
@@ -88,6 +119,7 @@ class Instance:
 
     def stop(self, conn):
         self._stop.set()
+        remove_port_file(self.port)
         try:
             with db.write(conn):
                 conn.execute("UPDATE app_instance SET stopped_at = ?, heartbeat_at = ? WHERE instance_id = ?",

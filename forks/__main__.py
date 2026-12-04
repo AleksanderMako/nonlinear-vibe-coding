@@ -8,13 +8,18 @@
   export PATH         write the app tables as JSON
   purge [--yes]       delete archived rows of missing files that no app row references
   paths               print the database path and the directories in use
+  commits scan        scan every repository on disk for new commits now (docs/features/commit-link.md)
+  commits link        method 1 backfill (agent `git commit` output) + attribution over everything
+  commits list SESSION   the session's commits (sha, branch, subject, method, edits)
+  commits show SHA    a commit (full sha or prefix >= 7) and its sessions
+  hook install|uninstall|status   the global post-commit / post-rewrite hooks (core.hooksPath)
 """
 import argparse
 import json
 import sys
 import time
 
-from . import config, db, detect, legacy, repo
+from . import commits, config, db, detect, hooks, legacy, repo
 from .providers.claude_code import ingest as cc_ingest
 from .service import prepare_database
 
@@ -36,6 +41,7 @@ def cmd_ingest(args):
         leg = legacy.import_legacy(conn)
         found = detect.detect_forks(conn)
         stats.update(detected_forks=len(found))
+        stats["commits"] = commits.sweep(conn, scan=False)
         db.set_setting(conn, "last_scan", dict(stats, at=db.now_iso()))
         _print({"startup": prep, "scan": stats, "legacy": leg, "seconds": round(time.time() - t0, 2),
                 "db_path": config.db_path()})
@@ -96,6 +102,54 @@ def cmd_paths(args):
             "export": config.export_dir()})
 
 
+def cmd_commits(args):
+    prepare_database()
+    conn = db.connect()
+    try:
+        if args.action == "scan":
+            _print(commits.scan_now(conn))
+        elif args.action == "link":
+            _print(commits.link_all(conn))
+        elif args.action == "list":
+            if not args.arg:
+                print("usage: python -m forks commits list SESSION", file=sys.stderr)
+                return 2
+            try:
+                out = commits.session_commits(conn, args.arg)
+            except commits.NotFound as e:
+                print(str(e), file=sys.stderr)
+                return 1
+            _print({"session_id": args.arg, "commits": [
+                {"sha": c["sha"], "short_sha": c["short_sha"], "branch": c["branch"], "subject": c["subject"],
+                 "committed_at": c["committed_at"], "method": c["method"], "discovered_via": c["discovered_via"],
+                 "edits": c["edits"], "files": c["files"]} for c in out["commits"]]})
+        elif args.action == "show":
+            if not args.arg:
+                print("usage: python -m forks commits show SHA", file=sys.stderr)
+                return 2
+            try:
+                _print(commits.by_sha(conn, args.arg))
+            except commits.Ambiguous as e:
+                _print({"error": str(e), "candidates": e.candidates})
+                return 1
+            except (commits.NotFound, commits.BadRequest) as e:
+                print(str(e), file=sys.stderr)
+                return 1
+        return 0
+    finally:
+        db.close(conn)
+
+
+def cmd_hook(args):
+    if args.action == "install":
+        _print(hooks.install())
+    elif args.action == "uninstall":
+        _print(hooks.uninstall())
+    else:
+        _print(hooks.status())
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m forks", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -116,6 +170,13 @@ def main(argv=None):
     pu.add_argument("--yes", action="store_true")
     pu.set_defaults(fn=cmd_purge)
     sub.add_parser("paths").set_defaults(fn=cmd_paths)
+    c = sub.add_parser("commits")
+    c.add_argument("action", choices=["scan", "link", "list", "show"])
+    c.add_argument("arg", nargs="?")
+    c.set_defaults(fn=cmd_commits)
+    hk = sub.add_parser("hook")
+    hk.add_argument("action", choices=["install", "uninstall", "status"])
+    hk.set_defaults(fn=cmd_hook)
     args = p.parse_args(argv)
     return args.fn(args) or 0
 

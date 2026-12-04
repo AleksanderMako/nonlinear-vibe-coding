@@ -4,7 +4,7 @@ import threading
 import time
 import traceback
 
-from .. import db, detect
+from .. import commits, db, detect
 from ..providers.claude_code import ingest as cc_ingest
 
 FULL_SWEEP_S = 60
@@ -37,10 +37,13 @@ class Scheduler:
         self._wake.set()
 
     # -------------------------------------------------------------- full sweep
-    def sweep_once(self, conn):
+    def sweep_once(self, conn, scan_commits=False):
+        """One full sweep. The periodic loop also runs the commit scan (docs/features/commit-link.md: each repo at
+        most every commit_scan_interval_s); a manual rescan (POST /api/ingest) only drains the hook queue."""
         stats = cc_ingest.full_scan(conn)
         found = detect.detect_forks(conn)
         stats["detected_forks"] = len(found)
+        stats["commits"] = commits.sweep(conn, scan=scan_commits)
         db.set_setting(conn, "last_scan", dict(stats, at=db.now_iso()))
         self.sweeps += 1
         return stats
@@ -51,7 +54,7 @@ class Scheduler:
         try:
             while not self._stop.is_set():
                 try:
-                    self.sweep_once(conn)
+                    self.sweep_once(conn, scan_commits=True)
                     if not self.first_sweep_done.is_set():
                         self.first_sweep_done.set()
                         if self.on_first_sweep:

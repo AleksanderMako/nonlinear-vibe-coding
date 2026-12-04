@@ -505,7 +505,7 @@ def test_9_user_version_and_schema(app):
     assert st == 200 and h["ok"]
     db = sqlite3.connect(h["db_path"])
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert db.execute("PRAGMA user_version").fetchone()[0] >= 8   # later migrations (0009 commit link) raise it
         cols = {r[1] for r in db.execute("PRAGMA table_info(merge)")}
         assert cols >= {"merge_id", "thread_session_id", "parent_session_id", "mode", "status", "text", "words",
                         "summarizer", "model", "native_session_id", "cost_usd", "duration_ms", "error",

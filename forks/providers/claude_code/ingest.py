@@ -206,6 +206,31 @@ def git_info(path):
             "origin": origin, "slug": slug}
 
 
+def upsert_git_repo(conn, mid, info):
+    """The git_repo row of a git_info() result (created or refreshed); its id."""
+    conn.execute("""INSERT INTO git_repo (machine_id, common_dir, origin_url, github_slug, checked_at) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (machine_id, common_dir) DO UPDATE SET origin_url = excluded.origin_url,
+                      github_slug = excluded.github_slug, checked_at = excluded.checked_at""",
+                 (mid, info["common_dir"], info["origin"], info["slug"], db.now_iso()))
+    return db.one(conn, "SELECT git_repo_id FROM git_repo WHERE machine_id = ? AND common_dir = ?", mid, info["common_dir"])
+
+
+def check_directory(conn, mid, directory_id, path):
+    """git rev-parse for one directory row: its repo, toplevel, worktree flag (used by the derived pass and by
+    forks/commits.py for directories a new Bash call ran in before the next full scan checked them)."""
+    exists = os.path.isdir(path)
+    info = git_info(path) if exists else None
+    with db.write(conn):
+        repo_id = None
+        if info and info["common_dir"]:
+            repo_id = upsert_git_repo(conn, mid, info)
+        conn.execute("""UPDATE directory SET git_repo_id = ?, git_toplevel = ?, is_worktree = ?, exists_on_disk = ?, checked_at = ?
+                        WHERE directory_id = ?""",
+                     (repo_id, info["toplevel"] if info else None, info["is_worktree"] if info else None, int(exists),
+                      db.now_iso(), directory_id))
+    return repo_id
+
+
 def parse_frontmatter(text):
     """YAML frontmatter with PyYAML safe_load, falling back to a lenient key: value parser (design §8.3)."""
     if not text.startswith("---\n"):
@@ -996,20 +1021,7 @@ class Ingester:
                               (aid, r["block_id"], r["ordinal"]))
         # git rev-parse for directories never checked.
         for r in c.execute("SELECT directory_id, path FROM directory WHERE machine_id = ? AND checked_at IS NULL", (self.mid,)).fetchall():
-            exists = os.path.isdir(r["path"])
-            info = git_info(r["path"]) if exists else None
-            with db.write(c):
-                repo_id = None
-                if info and info["common_dir"]:
-                    c.execute("""INSERT INTO git_repo (machine_id, common_dir, origin_url, github_slug, checked_at) VALUES (?, ?, ?, ?, ?)
-                                 ON CONFLICT (machine_id, common_dir) DO UPDATE SET origin_url = excluded.origin_url,
-                                   github_slug = excluded.github_slug, checked_at = excluded.checked_at""",
-                              (self.mid, info["common_dir"], info["origin"], info["slug"], db.now_iso()))
-                    repo_id = self.one("SELECT git_repo_id FROM git_repo WHERE machine_id = ? AND common_dir = ?", self.mid, info["common_dir"])
-                c.execute("""UPDATE directory SET git_repo_id = ?, git_toplevel = ?, is_worktree = ?, exists_on_disk = ?, checked_at = ?
-                             WHERE directory_id = ?""",
-                          (repo_id, info["toplevel"] if info else None, info["is_worktree"] if info else None, int(exists),
-                           db.now_iso(), r["directory_id"]))
+            check_directory(c, self.mid, r["directory_id"], r["path"])
 
     def maintain_search_docs(self):
         """Bring rows ingested by older code in line with the current indexing rules.
@@ -1060,6 +1072,7 @@ class Ingester:
         self.mark_missing()
         self.derived_pass()
         self.stats["search_maintenance"] = self.maintain_search_docs()
+        self.stats["commit_link"] = commit_link_after_ingest(self.conn)
         self.stats["seconds"] = round(time.time() - t0, 2)
         return self.stats
 
@@ -1076,7 +1089,18 @@ def ingest_session_file(conn, path):
     if not conn.in_transaction:
         pdir = os.path.dirname(path)
         ing.scan_subagents(pdir, os.path.basename(path)[:-6], os.path.basename(pdir))
+        commit_link_after_ingest(conn)
     return r
+
+
+def commit_link_after_ingest(conn):
+    """Commit link (docs/features/commit-link.md): method 1 over new Bash calls, attribution for new Edit / Write
+    calls. Never raises into ingest."""
+    try:
+        from ... import commits
+        return commits.after_ingest(conn)
+    except Exception:  # noqa: BLE001 - logged by commits; ingest goes on
+        return None
 
 
 def session_file_path(conn, session_id):

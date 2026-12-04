@@ -81,6 +81,8 @@ ingested (setting it to false removes it again).
     .venv/bin/python -m forks export FILE   # app rows as JSON
     .venv/bin/python -m forks purge [--yes] # drop archived rows of deleted transcripts no thread uses
     .venv/bin/python -m forks paths         # print the locations in use
+    .venv/bin/python -m forks commits scan|link|list SESSION|show SHA   # commit link (see "Commits")
+    .venv/bin/python -m forks hook install|uninstall|status             # the global post-commit hook
     .venv/bin/python -m pytest tests        # test suite (fixtures in tests/fixtures)
 
 HTTP equivalents while the app runs: `GET /api/health`, `GET /api/search?q=`,
@@ -205,6 +207,41 @@ so the parent's transcript shows exactly what came from where. Merging the
 same thread again replaces its pending merge. The parent's row and card carry
 "N to merge" while merges wait; a thread whose merge was sent carries
 "merged". See `docs/features/merge-back.md`.
+
+## Commits
+
+The app records the commits of every repository it has seen and links them to
+the sessions that produced them, so a session shows what shipped. Three ways
+in, all running together:
+
+- **the agent's own `git commit`**: every successful Bash call that ran `git
+  commit` is a commit of that session (`agent_commit`), recorded on ingest:
+  from git's `[main 1a2b3c4] subject` line, else (`git commit -q`) the commits
+  made during the call (by committer time, the repo on disk), else the first
+  line of a following `git log --oneline`; `gh pr create` output adds the PR link. Old sessions:
+  `python -m forks commits link` (idempotent backfill).
+- **a post-commit hook** for commits made by hand:
+  `python -m forks hook install` writes `<app data>/git-hooks/post-commit` and
+  `post-rewrite` and sets `git config --global core.hooksPath` there (the
+  previous value is kept and its hooks, and each repository's own hook, still
+  run). The hook is plain `sh` + `curl`, never fails a commit, and when the app
+  is not running appends to `<app data>/commit-queue.jsonl`, which the next
+  sweep picks up. `hook uninstall` restores the previous setting.
+- **a periodic scan**: every 60 s sweep runs `git log --all` on the repositories
+  that are on disk (each at most every `commit_scan_interval_s`, default 300 s;
+  the first scan goes back to a day before the app's first entry in that repo).
+  `python -m forks commits scan` / `POST /api/commits/scan` scan now.
+
+Each commit is filled from `git show` (files, author, dates) and attributed:
+a session whose Edit / Write calls touched the commit's files within 14 days
+before (or 5 minutes after) it is linked as `content` when its edit text is in
+the committed file, else `files`; the agent's own commit (`agent_commit`) wins.
+Every edit call gets an outcome: the commit it shipped in (`survived`), the
+newest commit that touched its file without its text (lost), or none yet
+(`GET /api/commits?unshipped=<session>`). The session header and the tree card
+show "N commits" (hover: short sha · subject). `python -m forks commits list
+SESSION` / `show SHA` print the same as `GET /api/commits?session=` / `?sha=`.
+See `docs/features/commit-link.md`.
 
 ## Explore as tree
 

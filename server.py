@@ -14,7 +14,7 @@ import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from forks import actions, db, merge, repo, summarize
+from forks import actions, commits, db, merge, repo, summarize
 from forks.providers.claude_code import ingest as cc_ingest, paths
 from forks.service import Service
 
@@ -73,11 +73,13 @@ class Handler(SimpleHTTPRequestHandler):
     def _guard(self, fn):
         try:
             return fn()
-        except actions.BadRequest as e:
+        except (actions.BadRequest, commits.BadRequest) as e:
             return self.send_json({"error": str(e)}, 400)
+        except commits.Ambiguous as e:
+            return self.send_json({"error": str(e), "candidates": e.candidates}, 409)
         except actions.Conflict as e:
             return self.send_json({"error": str(e)}, 409)
-        except (actions.NotFound, repo.NotFound) as e:
+        except (actions.NotFound, repo.NotFound, commits.NotFound) as e:
             return self.send_json({"error": str(e.args[0] if e.args else e)}, 404)
         except ValueError as e:  # input validation (models, images, presets)
             return self.send_json({"error": str(e)}, 400)
@@ -161,6 +163,16 @@ class Handler(SimpleHTTPRequestHandler):
                 h["scheduler_error"] = SERVICE.scheduler.last_error if SERVICE and SERVICE.scheduler else None
                 h["startup"] = SERVICE.startup if SERVICE else None
                 return self.send_json(h)
+            if u.path == "/api/commits":   # docs/features/commit-link.md
+                if q.get("sha", [""])[0]:
+                    return self.send_json(commits.by_sha(conn, q["sha"][0]))
+                for key, fn in (("session", commits.session_commits), ("unshipped", commits.unshipped)):
+                    sid = q.get(key, [""])[0]
+                    if sid:
+                        if not paths.UUID_RE.match(sid):
+                            raise actions.NotFound("unknown session")
+                        return self.send_json(fn(conn, sid))
+                raise actions.BadRequest("one of session, sha or unshipped is required")
             if u.path == "/api/merges":   # docs/features/merge-back.md: merges into a session
                 return self.send_json(merge.listing(conn, _session_id_from(q)))
             if u.path == "/api/costs":
@@ -189,6 +201,12 @@ class Handler(SimpleHTTPRequestHandler):
         return self._guard(lambda: self._post(u, body))
 
     def _post(self, u, body):
+        if u.path == "/api/commits":   # docs/features/commit-link.md: a hook delivery
+            with db.connection() as conn:
+                return self.send_json(commits.receive(conn, body))
+        if u.path == "/api/commits/scan":
+            with db.connection() as conn:
+                return self.send_json(commits.scan_now(conn))
         mgr = SERVICE.runs
         with db.connection() as conn:
             if u.path == "/api/fork":

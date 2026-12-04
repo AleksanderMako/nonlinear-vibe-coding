@@ -155,8 +155,9 @@ def list_sessions(conn):
                                UNION SELECT session_id FROM session_pref)""")}
     first = {r[0]: r[1] for r in conn.execute("SELECT session_id, first_prompt FROM v_session_title")}
     use = usages(conn)
-    from . import merge
+    from . import commits, merge
     mstates = merge.states(conn)
+    ccount = commits.counts_by_session(conn)
     out = []
     for r in rows:
         fork = forks.get(r["session_id"])
@@ -178,6 +179,7 @@ def list_sessions(conn):
             "effective_last_interacted_at": _epoch(r["effective_last_interacted_at"]),
             "usage": use.get(r["session_id"]),
             "merges": mstates.get(r["session_id"]) or dict(merge.NONE),
+            "commit_count": ccount.get(r["session_id"], 0),
         })
     # Most recently prompted first, a parent where its most recently prompted descendant would be
     # (feature: last-interacted ordering); ties (and unknowns, last) by mtime. Opening a session
@@ -363,6 +365,10 @@ def session_view(conn, session_id):
     data["usage"] = usage(conn, session_id)
     data.update(activity(conn, session_id))
     data["forks"] = chips(conn, session_id)
+    from . import commits   # docs/features/commit-link.md: the header chip
+    data["commit_count"] = commits.counts_by_session(conn).get(session_id, 0)
+    data["commits"] = commits.previews(conn, [session_id]).get(session_id, [])
+    data["meta"]["commit_count"] = data["commit_count"]
     data["transcriptStatus"] = db.one(conn, """SELECT coalesce(sf.status, 'pending') FROM session s
                                               LEFT JOIN source_file sf ON sf.file_id = s.file_id WHERE s.session_id = ?""", session_id)
     return data
@@ -496,6 +502,8 @@ def health(conn, full=False):
         "recovery": db.get_setting(conn, "last_recovery"),
         "migrations": [r[0] for r in conn.execute("SELECT migration_id FROM _yoyo_migration ORDER BY applied_at_utc")],
     }
+    from . import commits   # docs/features/commit-link.md
+    out["commits"] = commits.health(conn)
     out["ok"] = (integrity == "ok" and not fk and out["fts"]["search_fts"] == "ok"
                  and out["fts"]["history_fts"] == "ok" and out["duplicate_entries"] == 0)
     return out
@@ -591,8 +599,10 @@ def tree(conn, session_id):
         WHERE l.session_id IN ({marks})""", ids)}
     use = usages(conn)
     lean_by = leans(conn)
-    from . import merge
+    from . import commits, merge
     mstates = merge.states(conn)
+    ccount = commits.counts_by_session(conn)
+    cprev = commits.previews(conn, ids)
     nodes = {}
     for sid in ids:
         r = rows.get(sid)
@@ -629,6 +639,7 @@ def tree(conn, session_id):
             "last_message_at": _epoch(r["last_activity_at"]),
             "usage": use.get(sid), "lean": lean_by.get(sid),
             "merges": mstates.get(sid) or dict(merge.NONE),
+            "commit_count": ccount.get(sid, 0), "commits": cprev.get(sid, []),
         }
     kids = {}
     for n in nodes.values():
