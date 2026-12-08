@@ -14,7 +14,7 @@ import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from forks import actions, commits, db, merge, repo, summarize
+from forks import actions, commits, db, labels, merge, repo, summarize
 from forks.providers.claude_code import ingest as cc_ingest, paths
 from forks.service import Service
 
@@ -175,6 +175,8 @@ class Handler(SimpleHTTPRequestHandler):
                 raise actions.BadRequest("one of session, sha or unshipped is required")
             if u.path == "/api/merges":   # docs/features/merge-back.md: merges into a session
                 return self.send_json(merge.listing(conn, _session_id_from(q)))
+            if u.path == "/api/label":    # docs/features/outcome-labels.md
+                return self.send_json(labels.detail(conn, q.get("id", [""])[0]))
             if u.path == "/api/costs":
                 return self.send_json(repo.costs(conn, _session_id_from(q)))
             if u.path == "/api/runs":
@@ -221,6 +223,8 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(merge.create(conn, body))
             if u.path == "/api/merge/dismiss":
                 return self.send_json(merge.dismiss(conn, body))
+            if u.path == "/api/label":    # docs/features/outcome-labels.md
+                return self.send_json(labels.set_label(conn, body))
             if u.path == "/api/thread/open":
                 return self.send_json(actions.open_in_terminal(conn, mgr, body))
             if u.path == "/api/view":

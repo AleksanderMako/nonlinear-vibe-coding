@@ -208,6 +208,20 @@ same thread again replaces its pending merge. The parent's row and card carry
 "N to merge" while merges wait; a thread whose merge was sent carries
 "merged". See `docs/features/merge-back.md`.
 
+## Outcome labels
+
+**Label ▾** (thread panel header, every card in the tree) marks a session
+`adopted` (its result was taken), `dead end` (it went nowhere) or `open` (no
+judgment, the default), with an optional short note. Dead ends are dimmed in
+the sidebar, the tree and among a transcript's thread chips, and their threads
+count as dead ends too unless labelled themselves (`↑ dead end`). **Hide dead
+ends** (sidebar header, tree toolbar; one setting) takes them out of the list
+and the tree; a parent shows `(2 dead)` / `n hidden`, and search still finds
+them. A merge that is sent labels its thread `adopted` automatically (never
+over your own label), and labelling a thread `dead end` dismisses its pending
+merges. Every change is kept as history (`GET /api/label?id=…`). See
+`docs/features/outcome-labels.md`.
+
 ## Commits
 
 The app records the commits of every repository it has seen and links them to

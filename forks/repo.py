@@ -155,9 +155,10 @@ def list_sessions(conn):
                                UNION SELECT session_id FROM session_pref)""")}
     first = {r[0]: r[1] for r in conn.execute("SELECT session_id, first_prompt FROM v_session_title")}
     use = usages(conn)
-    from . import commits, merge
+    from . import commits, labels, merge
     mstates = merge.states(conn)
     ccount = commits.counts_by_session(conn)
+    oc = labels.Outcomes(conn)
     out = []
     for r in rows:
         fork = forks.get(r["session_id"])
@@ -180,6 +181,7 @@ def list_sessions(conn):
             "usage": use.get(r["session_id"]),
             "merges": mstates.get(r["session_id"]) or dict(merge.NONE),
             "commit_count": ccount.get(r["session_id"], 0),
+            **oc.of(r["session_id"]), "thread_outcomes": oc.thread_outcomes(r["session_id"]),
         })
     # Most recently prompted first, a parent where its most recently prompted descendant would be
     # (feature: last-interacted ordering); ties (and unknowns, last) by mtime. Opening a session
@@ -325,6 +327,8 @@ def activity(conn, session_id):
 # ------------------------------------------------------------------ Q4 chips / children
 def chips(conn, host_session_id):
     """Threads anchored in this session, numbered per anchored message (v_chip)."""
+    from . import labels
+    oc = labels.Outcomes(conn)
     out = []
     for c in conn.execute("""SELECT v.*, (SELECT m.seq FROM v_main_entry m WHERE m.session_id = v.host_session_id
                                            AND m.native_id = v.entry_native_id) AS cur_seq
@@ -332,7 +336,7 @@ def chips(conn, host_session_id):
         f = fork_info(conn, c["thread_session_id"]) or {}
         f.update({"id": c["thread_session_id"], "line": c["cur_seq"], "anchorLine": c["seq"], "n": c["chip_no"],
                   "selection": c["selection_text"], "offset": c["char_offset"], "running": bool(c["running"]),
-                  "orphan": c["cur_seq"] is None})
+                  "orphan": c["cur_seq"] is None, "outcome": oc.outcome(c["thread_session_id"])})
         out.append(f)
     out.sort(key=lambda f: (f.get("created") or 0, f["id"]))
     return out
@@ -369,6 +373,8 @@ def session_view(conn, session_id):
     data["commit_count"] = commits.counts_by_session(conn).get(session_id, 0)
     data["commits"] = commits.previews(conn, [session_id]).get(session_id, [])
     data["meta"]["commit_count"] = data["commit_count"]
+    from . import labels   # docs/features/outcome-labels.md
+    data.update(labels.Outcomes(conn).of(session_id))
     data["transcriptStatus"] = db.one(conn, """SELECT coalesce(sf.status, 'pending') FROM session s
                                               LEFT JOIN source_file sf ON sf.file_id = s.file_id WHERE s.session_id = ?""", session_id)
     return data
@@ -388,6 +394,8 @@ def thread_view(conn, session_id):
     data.update(activity(conn, session_id))
     from . import merge
     data["merges"] = merge.state(conn, session_id)
+    from . import labels   # docs/features/outcome-labels.md
+    data.update(labels.Outcomes(conn).of(session_id))
     return data
 
 
@@ -599,10 +607,11 @@ def tree(conn, session_id):
         WHERE l.session_id IN ({marks})""", ids)}
     use = usages(conn)
     lean_by = leans(conn)
-    from . import commits, merge
+    from . import commits, labels, merge
     mstates = merge.states(conn)
     ccount = commits.counts_by_session(conn)
     cprev = commits.previews(conn, ids)
+    oc = labels.Outcomes(conn)
     nodes = {}
     for sid in ids:
         r = rows.get(sid)
@@ -640,6 +649,7 @@ def tree(conn, session_id):
             "usage": use.get(sid), "lean": lean_by.get(sid),
             "merges": mstates.get(sid) or dict(merge.NONE),
             "commit_count": ccount.get(sid, 0), "commits": cprev.get(sid, []),
+            **oc.of(sid), "thread_outcomes": oc.thread_outcomes(sid),
         }
     kids = {}
     for n in nodes.values():

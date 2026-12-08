@@ -252,7 +252,7 @@ def test_http_round_trip(env, monkeypatch):
         assert users[-1]["blocks"][0]["text"].endswith("---\n\nnext?")
         assert call("/api/merge/dismiss", {"merge_id": m["merge_id"]}) == (400, {"error": "merge is used"})
         assert call("/api/merge/dismiss", {"merge_id": 424242})[0] == 404
-        assert call("/api/health")[1]["migrations"][-1] in ("0008.merge-back", "0009.commit-link")
+        assert call("/api/health")[1]["migrations"][-1] in ("0008.merge-back", "0009.commit-link", "0010.outcome-labels")
     finally:
         httpd.shutdown()
         server.SERVICE.stop()

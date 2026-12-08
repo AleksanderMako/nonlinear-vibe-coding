@@ -202,6 +202,43 @@
   .merge-strip .mchip .k { color: var(--magenta); white-space: nowrap; }
   .merge-strip .mchip button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
   .merge-strip .mchip button:hover { color: #ff3b5c; }
+  /* outcome labels (docs/features/outcome-labels.md): tags, dimming, the Label control, the hide-dead-ends toggle */
+  .outcome-tag { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; background: transparent; padding: 0 5px; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; cursor: help; white-space: nowrap; }
+  .outcome-tag.adopted { color: var(--acid); box-shadow: inset 0 0 0 1px var(--acid); }
+  .outcome-tag.dead_end { color: var(--muted); box-shadow: inset 0 0 0 1px var(--muted); }
+  .item.dead, .tcard.dead, .chip.dead { opacity: .4; }
+  .item.dead:hover, .tcard.dead:hover, .chip.dead:hover { opacity: 1; }
+  .tcard .tc-flag.dead { background: var(--muted); }
+  .tcard .tc-meta .hid { color: var(--muted); font-style: italic; }
+  .item .sub .dead-n { color: var(--muted); white-space: nowrap; }
+  .label-ctl { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .label-ctl button { background: none; border: 1px solid var(--border); color: var(--acid); font: 11px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 8px; cursor: pointer; white-space: nowrap; clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+  .label-ctl button:hover:not(:disabled) { border-color: var(--acid); background: rgba(198,255,0,.1); }
+  .label-ctl button:disabled { opacity: .4; cursor: not-allowed; }
+  .label-ctl button[data-l=dead_end] { color: var(--muted); }
+  .label-ctl button[data-l=open] { color: var(--cyan); }
+  .label-ctl .lmenu { display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .label-ctl .lmenu[hidden] { display: none; }
+  .label-ctl input.lnote { width: 150px; flex: 1 1 auto; min-width: 80px; padding: 2px 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 11px "Share Tech Mono", monospace; outline: none; }
+  .label-ctl input.lnote:focus { border-color: var(--acid); }
+  .tcard .tc-acts .label-ctl { display: contents; }
+  .tcard .tc-acts .label-ctl .lmenu { flex-basis: 100%; display: flex; gap: 6px; }
+  .tcard .tc-acts .label-ctl .lmenu[hidden] { display: none; }
+  .tcard .tc-acts .label-ctl button { color: var(--acid); }
+  .tcard .tc-acts .label-ctl button[data-l=dead_end] { color: var(--muted); }
+  .tcard .tc-acts .label-ctl button[data-l=open] { color: var(--cyan); }
+  .fork header { position: relative; }
+  .fork header .label-ctl { margin-right: 8px; }
+  .fork header .label-ctl .lmenu { position: absolute; top: 100%; right: 16px; left: 16px; justify-content: flex-end; z-index: 5; flex-wrap: nowrap; background: var(--panel2); border: 1px solid var(--border); padding: 6px 8px; }
+  .item .sub .outcome-tag { align-self: center; }
+  .fork header .label-ctl button { font-size: 11px; color: var(--acid); }
+  .fork header .label-ctl button[data-l=dead_end] { color: var(--muted); }
+  .fork header .label-ctl button[data-l=open] { color: var(--cyan); }
+  .fork header .label-ctl button:hover { color: var(--text); }
+  .dead-toggle { background: none; border: 1px solid var(--border); color: var(--muted); font: 10px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 7px; cursor: pointer; white-space: nowrap; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); flex: none; }
+  .dead-toggle:hover { border-color: var(--muted); color: var(--text); }
+  .dead-toggle.on { border-color: var(--acid); color: var(--acid); background: rgba(198,255,0,.08); }
+  .sidebar .side-tools { display: flex; justify-content: flex-end; margin-top: 6px; }
   .msg.summary { border-style: dashed; opacity: .85; }
   .msg.summary .role span:first-child { color: var(--acid); }
   .row { display: flex; gap: 8px; align-items: center; }
@@ -378,6 +415,7 @@
     <header>
       <h1>Sessions <button class="btn" id="newBtn" title="Start a new session">+ New</button></h1>
       <input id="search" placeholder="Filter by title or project…" autocomplete="off">
+      <div class="side-tools"><button class="dead-toggle" id="sideHideDead" title="Hide sessions labelled dead end (and their threads) in the list and the tree; search still finds them">Hide dead ends</button></div>
     </header>
     <div class="nav" id="nav"><button id="navBack" title="Back to the parent level">◂ BACK</button><div class="crumbs" id="navCrumbs"></div><span class="lvl" id="navLevel">roots</span></div>
     <div class="list" id="list"></div>
@@ -426,7 +464,7 @@
   </section>
 
   <aside class="fork" id="forkPanel">
-    <header><button id="threadBack" title="Back to the parent thread">◂ BACK</button><b id="panelTitle">Fork from here</b><span class="merge-ctl" id="threadMerge" hidden></span><button id="closeFork" title="Close">×</button></header>
+    <header><button id="threadBack" title="Back to the parent thread">◂ BACK</button><b id="panelTitle">Fork from here</b><span class="label-ctl" id="threadLabel" hidden></span><span class="merge-ctl" id="threadMerge" hidden></span><button id="closeFork" title="Close">×</button></header>
 
     <!-- mode: new fork -->
     <div class="body" id="newMode">
@@ -588,6 +626,7 @@
       <span class="tv-count" id="tvCount"></span>
       <input id="tvSearch" placeholder="Find in tree… ( / )" autocomplete="off" title="Full-text search over this family's messages. Enter: next hit, Shift+Enter: previous, Esc: clear">
       <span class="tv-count toggle" id="tvHits" role="button" tabindex="0" title="Show or hide the hit list" hidden></span>
+      <button class="dead-toggle" id="tvHideDead" title="Hide sessions labelled dead end (and their threads) in the tree and the list">Hide dead ends</button>
       <span class="tv-hint">drag: pan · wheel: zoom · T / Esc: close</span>
       <button class="btn" id="tvZoomOut" title="Zoom out">−</button>
       <button class="btn" id="tvZoomIn" title="Zoom in">+</button>
@@ -678,6 +717,8 @@ function renderList() {
     const parent = state.navParent ? byId()[state.navParent] : null;
     if (state.navParent && !parent) state.navParent = null;
     items = (state.navParent ? childrenOf(state.navParent) : state.sessions.filter(isRoot)).sort(byEffective);
+    // hide dead ends (docs/features/outcome-labels.md); inside a dead end the user opened anyway, its threads stay listed
+    if (hideDead() && !(parent && parent.outcome === 'dead_end')) items = items.filter(s => s.outcome !== 'dead_end');
     $('#navBack').style.display = state.navParent ? '' : 'none';
     $('#navLevel').textContent = state.navParent ? `${items.length} thread${items.length === 1 ? '' : 's'}` : 'roots';
     const crumbs = $('#navCrumbs'); crumbs.innerHTML = '';
@@ -693,8 +734,9 @@ function renderList() {
   }
   items.forEach(s => {
     const d = document.createElement('div');
-    const kids = childrenOf(s.id).length;
-    d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '') + (state.thread === s.id ? ' viewing' : '');
+    const allKids = childrenOf(s.id), dead = allKids.filter(k => k.outcome === 'dead_end').length;
+    const hd = hideDead() && s.outcome !== 'dead_end', kids = hd ? allKids.length - dead : allKids.length;
+    d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '') + (state.thread === s.id ? ' viewing' : '') + (s.outcome === 'dead_end' ? ' dead' : '');
     const badge = q && !isRoot(s) ? '<span class="badge">fork</span> ' : '';
     const own = s.last_interacted_at, eff = s.effective_last_interacted_at;
     d.dataset.id = s.id;
@@ -703,7 +745,7 @@ function renderList() {
     d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${leanTag(s.fork && s.fork.lean)}${mergeTags(s.merges)}${ctxGauge(s.usage)}</div>`;
+      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${hd && dead ? `<span class="dead-n" title="threads labelled dead end, hidden">(${dead} dead)</span>` : ''}${outcomeTag(s, () => sideDeadAncestor(s.id))}${leanTag(s.fork && s.fork.lean)}${mergeTags(s.merges)}${ctxGauge(s.usage)}</div>`;
     d.onclick = () => { navTo(s); if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -742,7 +784,7 @@ function renderTranscript(data) {
   if (data.meta.title) $('#title').textContent = data.meta.title;
   const metaText = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
   $('#meta').textContent = metaText; $('#meta').title = metaText;
-  $('#usage').innerHTML = leanTag(state.current && state.current.fork && state.current.fork.lean) + commitChip(data.commit_count, data.commits) + ctxGauge(data.usage, true);
+  $('#usage').innerHTML = outcomeTag(data, () => state.current && sideDeadAncestor(state.current.id)) + leanTag(state.current && state.current.fork && state.current.fork.lean) + commitChip(data.commit_count, data.commits) + ctxGauge(data.usage, true);
   state.forks = data.forks || [];
   const t = $('#transcript'); t.innerHTML = '';
   const inheritedCount = data.messages.filter(m => m.inherited).length;
@@ -822,7 +864,7 @@ document.addEventListener('keydown', e => {
 });
 
 function makeChip(f, n) {
-  const c = document.createElement('button'); c.className = 'chip'; c.dataset.fork = f.id; c.title = f.selection;
+  const c = document.createElement('button'); c.className = 'chip' + (f.outcome === 'dead_end' ? ' dead' : ''); c.dataset.fork = f.id; c.title = f.selection;
   c.innerHTML = `<span class="n">${n}</span>${esc(f.question || f.selection.slice(0, 60))}`;
   c.onclick = e => {
     e.stopPropagation(); openThread(f.id);
@@ -1015,7 +1057,7 @@ function showMode(mode) {
   $('#threadMode').style.display = mode === 'thread' ? '' : 'none';
   $('#threadFooter').style.display = mode === 'thread' ? '' : 'none';
   $('#panelTitle').textContent = mode === 'new' ? 'Fork from here' : mode === 'root' ? 'New session' : 'Thread';
-  if (mode !== 'thread') $('#threadMerge').hidden = true;
+  if (mode !== 'thread') { $('#threadMerge').hidden = true; $('#threadLabel').hidden = true; }
   $('#app').classList.add('forking');
 }
 
@@ -1081,7 +1123,7 @@ async function refreshCurrent() {
   const data = await r.json(); if (data.error && !data.messages) return;
   const t = $('#transcript');
   const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < 120;
-  const shape = d => d ? d.messages.length + '|' + (d.forks || []).map(f => f.id).join(',') : '';
+  const shape = d => d ? d.messages.length + '|' + (d.forks || []).map(f => f.id + ':' + f.outcome).join(',') + '|' + d.outcome + (d.label ? d.label.set_at : '') : '';
   if (shape(data) !== shape(state.data)) {  // new messages, or new threads (chips/marks), e.g. a fork made from the tree
     renderTranscript(data);
     if (atBottom) t.scrollTop = t.scrollHeight;
@@ -1194,6 +1236,77 @@ function setMergeRunning(el, running) {
   el.querySelectorAll('button').forEach(b => { if (b.dataset.t == null) b.dataset.t = b.title; b.disabled = !!running; b.title = running ? 'The thread is still running' : b.dataset.t; });
 }
 function mergeNote(text, cls) { const n = $('#mergeNote'); n.hidden = !text; n.className = 'merge-note' + (cls ? ' ' + cls : ''); n.textContent = text || ''; }
+// ------------------------------------------------------------ outcome labels (docs/features/outcome-labels.md)
+const LABEL_TEXT = { adopted: 'adopted', dead_end: 'dead end', open: 'open' };
+// The adopted / dead end tag of anything carrying label + outcome + outcome_inherited; ancestor(): the title of the
+// dead-end ancestor an inherited outcome comes from.
+function outcomeTag(o, ancestor) {
+  if (!o || !o.outcome || o.outcome === 'open') return '';
+  if (o.outcome_inherited) {
+    const a = ancestor ? ancestor() : null;
+    return `<span class="outcome-tag dead_end" title="${esc(`dead end inherited from ‹${a || 'an ancestor'}›`)}">↑ dead end</span>`;
+  }
+  const l = o.label || {};
+  const tip = `${LABEL_TEXT[o.outcome]} · ${l.set_by === 'auto' ? 'auto · merged' : 'you'}${l.set_at ? ' · ' + fmtFull(l.set_at) : ''}${l.note ? '\n' + l.note : ''}`;
+  return `<span class="outcome-tag ${o.outcome}" title="${esc(tip)}">${LABEL_TEXT[o.outcome]}</span>`;
+}
+// Nearest ancestor whose own label is dead_end: in the sidebar's rows (byId) or the tree's nodes (all, hidden included).
+function deadAncestor(id, get, parent, title) {
+  for (let cur = get(id), g = 0; cur && g++ < 64;) {
+    cur = parent(cur) ? get(parent(cur)) : null;
+    if (cur && cur.label && cur.label.value === 'dead_end') return title(cur);
+  }
+  return null;
+}
+const sideDeadAncestor = id => deadAncestor(id, x => byId()[x], parentOf, cleanTitle);
+const treeDeadAncestor = id => deadAncestor(id, x => (tree.all || {})[x], n => n.parent_id, n => n.title);
+// "Hide dead ends": one setting for the sidebar and the tree, in localStorage (default off).
+function hideDead() { try { return localStorage.getItem('hideDeadEnds') === '1'; } catch (e) { return false; } }
+function syncDeadToggles() { const on = hideDead(); ['#sideHideDead', '#tvHideDead'].forEach(sel => { const b = $(sel); if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); } }); }
+function setHideDead(on) {
+  try { localStorage.setItem('hideDeadEnds', on ? '1' : '0'); } catch (e) {}
+  syncDeadToggles(); renderList();
+  if (tree.open && tree.data) { tree.polled = null; renderTree(tree.data); }   // not a poll: no sidebar reload
+}
+$('#sideHideDead').onclick = $('#tvHideDead').onclick = () => setHideDead(!hideDead());
+syncDeadToggles();
+// The Label ▾ control: adopted / dead end / open with an optional note. getId: the session; getParent: its parent
+// (or null for a root); report(text, cls) on the card status / the thread note line; done() refreshes the views.
+function labelCtl(el, getId, getParent, report, done) {
+  el.innerHTML = `<button class="lbtn" title="Label this session's outcome">Label ▾</button><span class="lmenu" hidden><input class="lnote" maxlength="500" placeholder="note (optional)" title="Why (optional, kept with adopted / dead end)"><button data-l="adopted" title="Its result was taken (into the parent, the code, a plan)">adopted</button><button data-l="dead_end" title="It went nowhere: dimmed, its threads too; its pending merges are dismissed">dead end</button><button data-l="open" title="No judgment: clears the label">open</button></span>`;
+  const menu = el.querySelector('.lmenu'), note = el.querySelector('.lnote');
+  el.querySelector('.lbtn').onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; if (!menu.hidden) note.focus(); };
+  note.onclick = e => e.stopPropagation();
+  note.onkeydown = e => { if (e.key === 'Escape') { menu.hidden = true; note.blur(); } };
+  menu.querySelectorAll('button').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); menu.hidden = true;
+    const id = getId(), label = b.dataset.l, body = { id, label };
+    if (note.value.trim()) body.note = note.value;
+    const btns = el.querySelectorAll('button'); btns.forEach(x => x.disabled = true);
+    const { out } = await postJSON('/api/label', body);
+    btns.forEach(x => x.disabled = false);
+    if (out.error) { report('✗ ' + out.error, 'err'); return; }
+    note.value = '';
+    const n = (out.dismissed_merges || []).length;
+    let txt = '✓ ' + LABEL_TEXT[label] + (n ? ` · ${n} pending merge${n === 1 ? '' : 's'} dismissed` : '');
+    if (out.outcome_inherited) txt += ' · still a dead end through an ancestor';
+    const parent = getParent();
+    if (label === 'adopted' && parent && !(await hasMerge(id, parent))) txt += ' · merge it into the parent?';
+    report(txt, 'ok');
+    if (done) done(out);
+  });
+}
+// Whether the thread already has a merge (pending or used) into its parent.
+async function hasMerge(id, parent) {
+  try { const m = await (await fetch('/api/merges?id=' + encodeURIComponent(parent))).json(); return ['pending', 'used'].some(k => (m[k] || []).some(x => x.thread_id === id)); }
+  catch (e) { return false; }
+}
+async function afterLabel() {
+  await loadSessions();
+  if (tree.open) treePoll();
+  if (state.current) refreshCurrent();
+  if (state.thread) { state.threadRendered = ''; pollThread(); }
+}
 // The strip above a composer: one chip per pending merge into the session. Fetched when the pending count changes (or force).
 async function mergeStrip(sel, sid, count, force) {
   const el = $(sel); if (!el || !sid) return;
@@ -1230,7 +1343,7 @@ function openThread(id, push) {
   if (push && state.thread && state.thread !== id && !state.threadStack.includes(state.thread)) state.threadStack.push(state.thread);
   state.thread = id; state.threadRendered = ''; state.threadPath = null; state.threadForks = [];
   $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = ''; $('#crumbs').innerHTML = ''; $('#threadUsage').innerHTML = '';
-  $('#mergeNote').hidden = true; $('#threadMerge').hidden = true; $('#followupMerges').hidden = true; delete $('#followupMerges').dataset.key;
+  $('#mergeNote').hidden = true; $('#threadMerge').hidden = true; $('#threadLabel').hidden = true; $('#followupMerges').hidden = true; delete $('#followupMerges').dataset.key;
   const f = state.forks.find(x => x.id === id);
   if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); $('#threadPerm').value = f.perm || $('#perm').value; }
   document.querySelectorAll('#transcript .chip, #transcript mark.anchor').forEach(c => c.classList.toggle('active', c.dataset.fork === id));
@@ -1258,8 +1371,8 @@ async function pollThread() {
   state.threadPath = t.fork.path; state.threadForks = t.forks || [];
   state.threadIndex = state.threadIndex || {}; state.threadIndex[t.fork.id] = t.fork; (t.forks || []).forEach(c => state.threadIndex[c.id] = c);
   if (!state.threadQuoteSet || state.threadQuoteSet !== id) { $('#threadQuote').textContent = t.fork.selection || t.fork.question || ''; state.threadQuoteSet = id; renderCrumbs(t.fork); }
-  $('#threadUsage').innerHTML = leanTag(t.fork && t.fork.lean) + ctxGauge(t.usage, true);
-  const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length + '|' + (t.forks || []).map(f => f.id).join(',');
+  $('#threadUsage').innerHTML = outcomeTag(t, () => sideDeadAncestor(id)) + leanTag(t.fork && t.fork.lean) + ctxGauge(t.usage, true);
+  const key = JSON.stringify(t.messages.map(m => m.line)) + t.messages.length + '|' + (t.forks || []).map(f => f.id + ':' + f.outcome).join(',');
   const box = $('#threadMsgs');
   if (key !== state.threadRendered) {
     state.threadRendered = key;
@@ -1284,6 +1397,7 @@ async function pollThread() {
   $('#threadErr').className = 'result ' + (t.error ? 'err' : 'warn');
   $('#threadErr').style.display = t.error || warn ? '' : 'none'; $('#threadErr').textContent = t.error || warn;
   $('#sendFollowup').disabled = t.running;
+  const lc = $('#threadLabel'); if (lc.hidden || lc.dataset.id !== id) { lc.dataset.id = id; labelCtl(lc, () => state.thread, () => ((state.threadIndex || {})[state.thread] || {}).source || null, (txt, cls) => mergeNote(txt, cls), afterLabel); } lc.hidden = false;
   if (t.fork && t.fork.source) { const mc = $('#threadMerge'); if (mc.hidden || mc.dataset.id !== id) { mc.dataset.id = id; mergeCtl(mc, () => state.thread, (txt, cls) => mergeNote(txt, cls)); } mc.hidden = false; setMergeRunning(mc, t.running); }
   mergeStrip('#followupMerges', id, t.merges && t.merges.pending);
   const chip = document.querySelector(`.chip[data-fork="${id}"]`); if (chip) chip.classList.toggle('running', t.running);
@@ -1441,24 +1555,35 @@ async function treePoll(id) {
     const data = await r.json();
     if (!tree.open) return;
     if (data.error) { $('#tvName').textContent = '✗ ' + data.error; return; }
-    tree.reqAt = at; renderTree(data);
+    tree.reqAt = at; tree.polled = data; renderTree(data);
   } catch (e) {} finally { tree.busy = false; }
 }
 
-function renderTree(data) {
+// Hide dead ends: a dead-end node (never the root) and everything under it is not drawn; children arrays keep
+// only drawn nodes, and a parent counts its hidden children (hidden_count).
+function treeVisible(data) {
+  if (!hideDead()) return data;
+  const gone = new Set();
+  data.nodes.forEach(n => { if (n.id !== data.root_id && (n.outcome === 'dead_end' || gone.has(n.parent_id))) gone.add(n.id); });   // depth-first: parents first
+  if (!gone.size) return data;
+  return { ...data, hidden: gone.size, nodes: data.nodes.filter(n => !gone.has(n.id)).map(n => ({ ...n, children: n.children.filter(c => !gone.has(c)), hidden_count: n.children.filter(c => gone.has(c)).length })) };
+}
+function renderTree(raw) {
+  tree.data = raw; tree.all = {}; raw.nodes.forEach(n => tree.all[n.id] = n);
+  const data = treeVisible(raw);
   tree.root = data.root_id;
   const prev = tree.nodes; tree.nodes = {}; data.nodes.forEach(n => tree.nodes[n.id] = n);
   const root = tree.nodes[data.root_id];
   $('#tvName').textContent = root ? root.title : '';
-  $('#tvCount').textContent = `${data.nodes.length} session${data.nodes.length === 1 ? '' : 's'} · ${data.nodes.filter(n => n.running).length} running`;
+  $('#tvCount').textContent = `${data.nodes.length} session${data.nodes.length === 1 ? '' : 's'} · ${data.nodes.filter(n => n.running).length} running` + (data.hidden ? ` · ${data.hidden} dead end${data.hidden === 1 ? '' : 's'} hidden` : '');
   let changed = false;
   // keep the sidebar in step with the tree: a new or removed fork, or a run starting / ending (also from elsewhere)
   const first = !Object.keys(prev).length;
-  if (!first && (data.nodes.some(n => !prev[n.id] || prev[n.id].running !== n.running) || Object.keys(prev).some(id => !tree.nodes[id]))) loadSessions();
+  if (!first && raw === tree.polled && (data.nodes.some(n => !prev[n.id] || prev[n.id].running !== n.running) || Object.keys(prev).some(id => !tree.nodes[id]))) loadSessions();
   for (const id of Object.keys(tree.cards)) if (!tree.nodes[id]) { tree.cards[id].el.remove(); delete tree.cards[id]; changed = true; }
   for (const n of data.nodes) {
     let c = tree.cards[n.id];
-    if (!c) { c = makeCard(n); changed = true; if (tree.fitted) flash(c); }
+    if (!c) { c = makeCard(n); changed = true; if (tree.fitted && raw === tree.polled) flash(c); }   // not on showing hidden dead ends
     const old = prev[n.id];
     if (!old || JSON.stringify(old) !== JSON.stringify(n)) { fillCard(c, n); changed = true; }
     // a running card or one whose messages changed refreshes its expanded messages / composer status
@@ -1477,7 +1602,7 @@ function renderTree(data) {
 function makeCard(n) {
   const el = document.createElement('div'); el.className = 'tcard'; el.dataset.id = n.id;
   el.innerHTML = `<div class="tc-big"></div><div class="tc-sum"></div>
-    <div class="tc-acts"><button data-a="open" title="Show this session on the main screen">Open</button><button data-a="expand" title="Show the last messages here">Expand ▾</button><button data-a="send" title="Continue this session from here">Send</button><span class="merge-ctl" hidden></span></div>
+    <div class="tc-acts"><button data-a="open" title="Show this session on the main screen">Open</button><button data-a="expand" title="Show the last messages here">Expand ▾</button><button data-a="send" title="Continue this session from here">Send</button><span class="label-ctl"></span><span class="merge-ctl" hidden></span></div>
     <div class="tc-exp" hidden><div class="hint"></div><div class="tmsgs"></div></div>
     <div class="tc-fork" hidden></div>
     <div class="tc-send" hidden>
@@ -1494,6 +1619,7 @@ function makeCard(n) {
   perm.value = pref.perm || $('#perm').value; setSelect(model, pref.model || $('#model').value);
   const ta = el.querySelector('textarea'); wireAttach(ta);
   ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') cardSend(c); });
+  labelCtl(el.querySelector('.tc-acts .label-ctl'), () => c.id, () => (tree.nodes[c.id] || {}).parent_id || null, (txt, cls) => setCardStatus(c, txt, cls), afterLabel);
   if (n.parent_id) { const mc = el.querySelector('.tc-acts .merge-ctl'); mc.hidden = false; mergeCtl(mc, () => c.id, (txt, cls) => { setCardStatus(c, txt, cls); if (cls === 'ok') treePoll(); }); }
   el.addEventListener('click', e => {
     if (e.target.closest('.tc-big')) { treeFocus(c.id); return; }   // zoomed far out: a click zooms in on the card
@@ -1517,6 +1643,7 @@ function fillCard(c, n) {
   el.classList.toggle('mainsession', n.id === tree.main && tree.main !== tree.current);
   el.classList.toggle('running', !!n.running);
   el.classList.toggle('failed', !!n.last_run_failed);
+  el.classList.toggle('dead', n.outcome === 'dead_end');
   el.dataset.running = n.running ? '1' : '0';
   el.dataset.lastRunStatus = n.last_run_status || '';
   el.dataset.effectiveLastInteractedAt = n.effective_last_interacted_at ?? '';
@@ -1533,11 +1660,11 @@ function fillCard(c, n) {
     <div class="tc-head"><span class="tc-kind">${kind}</span><span class="tc-flags">${flags}</span></div>
     <div class="tc-title" title="${esc(n.title)}">${esc(n.title)}</div>
     <div class="tc-meta" title="last interacted: ${esc(fmtFull(n.last_interacted_at))}\neffective (incl. forks): ${esc(fmtFull(n.effective_last_interacted_at))}">
-      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${leanTag(n.lean)}${mergeTags(n.merges)}${commitChip(n.commit_count, n.commits)}${ctxGauge(n.usage)}</div>
+      <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${n.hidden_count ? `<span class="hid" title="threads labelled dead end, hidden (Hide dead ends)">${n.hidden_count} hidden</span>` : ''}${outcomeTag(n, () => treeDeadAncestor(n.id))}${leanTag(n.lean)}${mergeTags(n.merges)}${commitChip(n.commit_count, n.commits)}${ctxGauge(n.usage)}</div>
     ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
     ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
   el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';
-  el.querySelector('.tc-big').innerHTML = '<div>' + flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title) + '</div>';
+  el.querySelector('.tc-big').innerHTML = '<div>' + (n.outcome === 'dead_end' ? '<span class="tc-flag dead" title="dead end">●</span>' : '') + flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title) + '</div>';
   const mc = el.querySelector('.tc-acts .merge-ctl'); if (mc && !mc.hidden) setMergeRunning(mc, n.running);
   if (n.running) setCardStatus(c, 'Claude is working…', 'work');
   else if (!c.sending && el.querySelector('.tc-status.work')) setCardStatus(c, '');

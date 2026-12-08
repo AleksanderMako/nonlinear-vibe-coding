@@ -15,15 +15,15 @@ def test_migrate_applies_baseline_once(env):
     assert migrate.migrate() == ["0001.baseline", "0002.command-titles", "0003.last-interacted",
                                  "0004.prompt-ordering", "0005.machine-identity",
                                  "0006.context-usage", "0007.lean-fork", "0008.merge-back",
-                                 "0009.commit-link"]
+                                 "0009.commit-link", "0010.outcome-labels"]
     assert migrate.migrate() == []
     c = sqlite3.connect(config.db_path())
-    assert objects(c) == {"table": 62, "view": 24, "index": 46, "trigger": 6}  # 0003: view_event, 2 views, 1 index; 0004 replaces the 2 views; 0005: 1 index; 0006: 1 view; 0007: 1 table, 1 index; 0008: 1 table, 1 index; 0009: 5 tables, 2 views, 4 indexes
+    assert objects(c) == {"table": 63, "view": 25, "index": 47, "trigger": 6}  # 0003: view_event, 2 views, 1 index; 0004 replaces the 2 views; 0005: 1 index; 0006: 1 view; 0007: 1 table, 1 index; 0008: 1 table, 1 index; 0009: 5 tables, 2 views, 4 indexes; 0010: 1 table, 1 view, 1 index
     assert c.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
     assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert c.execute("SELECT count(*) FROM permission_preset").fetchone()[0] == 5
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 9  # = the latest migration
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 10  # = the latest migration
 
 
 def test_connect_sets_pragmas(conn):

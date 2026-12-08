@@ -11,7 +11,7 @@ import os
 import re
 import uuid
 
-from . import config, db, merge, runs, summarize
+from . import config, db, labels, merge, runs, summarize
 from .providers.claude_code import fork as cc_fork, ingest as cc_ingest, paths, runner
 
 
@@ -404,6 +404,7 @@ def ask(conn, mgr, body, kind):
                                     VALUES (?, ?, 'verbatim', ?, ?) RETURNING prompt_id""",
                                  (sid, kind, question, prompt)).fetchone()[0]
         merge.mark_used(conn, merged, prompt_id)
+        labels.auto_adopt(conn, merged)   # docs/features/outcome-labels.md rule 4: a used merge adopts its thread
         _pref(conn, sid, model, preset, "inline")
         post = _launch(conn, mgr, sid=sid, prompt_id=prompt_id, target="inline", mode="resume", model=model, preset=preset,
                        cwd=cwd, prompt=prompt, image_blocks=image_blocks, transcript_path=tpath,
