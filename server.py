@@ -152,11 +152,18 @@ class Handler(SimpleHTTPRequestHandler):
                 if row is None or row["content"] is None:
                     return self.send_json({"error": "not found"}, 404)
                 return self.send_bytes(bytes(row["content"]), row["media_type"], cache="max-age=31536000, immutable")
-            if u.path == "/api/search":
+            if u.path == "/api/search":   # docs/features/search-recall.md
                 family = q.get("family", [""])[0] or None
                 if family and not paths.UUID_RE.match(family):
                     raise actions.BadRequest("family must be a session id")
-                return self.send_json(repo.search(conn, q.get("q", [""])[0], int(q.get("limit", ["50"])[0]), family=family))
+                sort = q.get("sort", ["rank"])[0] or "rank"
+                if sort not in repo.SEARCH_SORTS:
+                    raise actions.BadRequest("sort must be rank, oldest or newest")
+                kinds = [k for k in (q.get("kinds", [""])[0] or "").split(",") if k] or None
+                log = {"instance_id": SERVICE.instance.instance_id if SERVICE and SERVICE.instance else None} \
+                    if q.get("log", ["1"])[0] not in ("0", "false") else None
+                return self.send_json(repo.search(conn, q.get("q", [""])[0], int(q.get("limit", ["50"])[0]),
+                                                  family=family, sort=sort, kinds=kinds, log=log))
             if u.path == "/api/health":
                 h = repo.health(conn, full=q.get("full", ["0"])[0] in ("1", "true"))
                 h["instance_id"] = SERVICE.instance.instance_id if SERVICE and SERVICE.instance else None
@@ -227,6 +234,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(labels.set_label(conn, body))
             if u.path == "/api/thread/open":
                 return self.send_json(actions.open_in_terminal(conn, mgr, body))
+            if u.path == "/api/search/pick":   # docs/features/search-recall.md: a hit was opened
+                if not body.get("search_id") or not body.get("session_id"):
+                    raise actions.BadRequest("search_id and session_id are required")
+                return self.send_json(repo.search_pick(conn, body["search_id"], body["session_id"],
+                                                       body.get("uuid"), body.get("rank")))
             if u.path == "/api/view":
                 iid = SERVICE.instance.instance_id if SERVICE and SERVICE.instance else None
                 return self.send_json(actions.record_view(conn, body, iid))

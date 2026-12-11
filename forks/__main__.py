@@ -4,7 +4,8 @@
   ingest              full scan of the Claude Code data (incremental; = rescan), legacy import, fork detection
   health [--full]     integrity, FTS integrity, orphans, counts (exit 1 when not ok)
   backup              VACUUM INTO backups/forks-YYYYMMDD.db + export/app-YYYYMMDD.json
-  search QUERY        full-text search over prompts, replies and thinking
+  search QUERY        full-text search (--sort rank|oldest|newest, --kinds prompt,reply, --family SESSION);
+                      words are stemmed, all-word hits come before some-word hits, reply hits carry the prompt
   export PATH         write the app tables as JSON
   purge [--yes]       delete archived rows of missing files that no app row references
   paths               print the database path and the directories in use
@@ -68,7 +69,8 @@ def cmd_backup(args):
 def cmd_search(args):
     prepare_database()
     with db.connection() as conn:
-        _print(repo.search(conn, " ".join(args.query), args.limit))
+        kinds = [k for k in (args.kinds or "").split(",") if k] or None
+        _print(repo.search(conn, " ".join(args.query), args.limit, family=args.family, sort=args.sort, kinds=kinds))
 
 
 def cmd_export(args):
@@ -162,6 +164,9 @@ def main(argv=None):
     s = sub.add_parser("search")
     s.add_argument("query", nargs="+")
     s.add_argument("--limit", type=int, default=20)
+    s.add_argument("--sort", choices=repo.SEARCH_SORTS, default="rank", help="best first (default), oldest or newest")
+    s.add_argument("--kinds", default=None, help="comma-separated: prompt,reply,thinking,tool_output (default all)")
+    s.add_argument("--family", default=None, help="a session id: only its fork family (default: everywhere)")
     s.set_defaults(fn=cmd_search)
     e = sub.add_parser("export")
     e.add_argument("path")

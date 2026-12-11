@@ -333,8 +333,17 @@ def test_backup_and_recovery_from_backup(env, scanned):
 
 
 def test_recovery_from_export_when_no_backup(env, scanned):
-    from forks import config, db, service
+    from forks import config, db, repo, service
+    from forks.instance import Instance
     from forks.providers.claude_code import ingest
+    instance_id = Instance("pytest").register(scanned)
+    log = {"instance_id": instance_id}
+    hit = repo.search(scanned, "zebra", family=A, log=log)[0]
+    repo.search_pick(scanned, hit["search_id"], hit["session_id"], hit["uuid"], 1)
+    assert repo.search(scanned, "unicorn", log=log) == []
+    history_sql = "SELECT * FROM search_event ORDER BY search_id"
+    history = scanned.execute(history_sql).fetchall()
+    assert len(history) == 2
     db.backup(scanned)
     scanned.close()
     for f in os.listdir(config.backups_dir()):
@@ -343,8 +352,8 @@ def test_recovery_from_export_when_no_backup(env, scanned):
     res = service.prepare_database()
     assert res["recovery"]["state"] == "fresh" and res["export_restore"]["rows"]["fork"] == 3  # 2 app + 1 detected
     c = db.connect()
+    assert c.execute(history_sql).fetchall() == history
     ingest.full_scan(c)
-    from forks import repo
     chips = [(f["id"], f["n"]) for f in repo.session_view(c, A)["forks"]]
     assert chips == [(C, 1), (D, 2)]
     from forks import legacy
@@ -415,7 +424,12 @@ def test_http_endpoints(env, monkeypatch):
         st, h = get("/api/health")
         assert st == 200 and h["ok"] and h["fts"]["search_fts"] == "ok"
         st, hits = get("/api/search?q=zebra")
-        assert st == 200 and hits[0]["session_id"] == A
+        assert st == 200 and hits[0]["session_id"] == A and hits[0]["search_id"]
+        st, old = get("/api/search?q=zebra&sort=oldest&kinds=prompt,reply&family=" + C + "&log=0")
+        assert st == 200 and all(h["kind"] in ("prompt", "reply") for h in old) and "search_id" not in old[0]
+        assert get("/api/search?q=zebra&sort=sideways")[0] == 400
+        assert post("/api/search/pick", {"search_id": hits[0]["search_id"], "session_id": A, "uuid": hits[0]["uuid"], "rank": 1}) == (200, {"ok": True})
+        assert post("/api/search/pick", {"session_id": A})[0] == 400
         assert post("/api/fork", {"path": env.path(A), "line": 6, "uuid": "nope", "question": "x"})[0] == 409
         assert post("/api/thread/ask", {"id": C, "question": "x", "perm": "nonsense"})[0] == 400
         st, out = post("/api/thread/ask", {"id": C, "question": "hi"})
@@ -443,3 +457,60 @@ def test_detection_sibling_copies_attach_to_the_original(scanned):
         scanned.execute("DELETE FROM fork")
     found = dict(detect.detect_forks(scanned))
     assert found == {B: A, C: A, D: A}
+
+
+# ---- docs/features/search-recall.md
+def test_search_stems_and_falls_back_to_some_words(scanned):
+    from forks import repo
+    assert 3 in {h["line"] for h in repo.search(scanned, "stripes")}       # porter: stripes ~ striped
+    hits = repo.search(scanned, "zebra unicorn")                        # no message has both words
+    assert hits and all(h["all"] == 0 for h in hits) and {h["line"] for h in hits} >= {1, 3}
+    both = repo.search(scanned, "zebra protocol")
+    assert both[0]["all"] == 1 and all(h["all"] == 1 for h in both if "zebra" in h["snippet"].lower() and "protocol" in h["snippet"].lower())
+    assert repo.search(scanned, "unicorn") == []
+    # a reply counts the words of its prompt: "hello" is only in the question, "striped" only in the answer
+    hit = next(h for h in repo.search(scanned, "hello striped") if h["kind"] == "reply")
+    assert hit["line"] == 3 and hit["matched"] == 2 and hit["words"] == 2 and hit["all"] == 1
+    assert repo.search(scanned, "the zebra")[0]["matched"] == 1 and repo.search(scanned, "the zebra")[0]["words"] == 1   # stop word dropped
+    assert repo.search(scanned, "the") and repo.search(scanned, "the")[0]["words"] == 1                                  # unless nothing else
+
+
+def test_search_sort_kinds_and_asked(scanned):
+    from forks import repo
+    oldest = repo.search(scanned, "zebra", sort="oldest", kinds=["prompt", "reply"])
+    newest = repo.search(scanned, "zebra", sort="newest", kinds=["prompt", "reply"])
+    assert [(h["session_id"], h["line"]) for h in newest] == [(h["session_id"], h["line"]) for h in reversed(oldest)]
+    assert all(h["kind"] in ("prompt", "reply") for h in oldest) and all(h["ts"] for h in oldest)
+    assert repo.search(scanned, "pondering", kinds=["prompt", "reply"]) == []       # thinking filtered out
+    assert repo.search(scanned, "pondering")[0]["kind"] == "thinking"
+    reply = next(h for h in repo.search(scanned, "striped") if h["kind"] == "reply")
+    assert reply["asked"] == "Hello what is the zebra protocol?" and reply["asked_line"] == 1   # tags stripped
+    assert reply["project"] and reply["title"]
+    fork_reply = repo.search(scanned, "Quokkas smile")[0]
+    assert fork_reply["asked"] == "about quokka?"                                   # fork preamble stripped
+    with pytest.raises(ValueError):
+        repo.search(scanned, "zebra", sort="sideways")
+
+
+def test_search_is_logged_and_pick_recorded(scanned):
+    from forks import repo
+    hits = repo.search(scanned, "zebra", family=A, log={"instance_id": None})
+    sid = hits[0]["search_id"]
+    row = scanned.execute("SELECT * FROM search_event WHERE search_id = ?", (sid,)).fetchone()
+    assert row["query"] == "zebra" and row["family"] == A and row["sort"] == "rank" and row["hit_count"] == len(hits)
+    assert row["kinds"] == "prompt,reply,thinking,tool_output" and row["picked_at"] is None
+    assert repo.search_pick(scanned, sid, hits[0]["session_id"], hits[0]["uuid"], 1) == {"ok": True}
+    row = scanned.execute("SELECT * FROM search_event WHERE search_id = ?", (sid,)).fetchone()
+    assert row["picked_session_id"] == hits[0]["session_id"] and row["picked_rank"] == 1 and row["picked_at"]
+    assert repo.search_pick(scanned, 999999, A, None, 1) == {"ok": False}
+    assert "search_id" not in repo.search(scanned, "zebra")[0]                    # not logged without log=
+    assert "search_event" in [r[0] for r in scanned.execute("SELECT name FROM v_app_tables")]
+
+
+@pytest.mark.parametrize("query", ["unicorn", "zebra unicorn pegasus", "", "*"])
+def test_zero_hit_search_logged_once(scanned, query):
+    from forks import repo
+    assert repo.search(scanned, query, family=A, sort="oldest", kinds=["reply"]) == []
+    assert repo.search(scanned, query, family=A, sort="oldest", kinds=["reply"], log={}) == []
+    rows = scanned.execute("SELECT query, family, sort, kinds, hit_count, picked_at FROM search_event")
+    assert [tuple(row) for row in rows] == [(query, A, "oldest", "reply", 0, None)]

@@ -438,44 +438,184 @@ def app_runs_cost(conn, session_id):
 
 
 # ------------------------------------------------------------------ Q9 search
-def fts_query(q):
-    """User text -> a safe FTS5 query: every token quoted; a trailing * keeps prefix search."""
+SEARCH_KINDS = ("prompt", "reply", "thinking", "tool_output")
+SEARCH_SORTS = ("rank", "oldest", "newest")
+# Words that carry no recall ("learn the step size" is about learn, step, size); dropped unless nothing else remains.
+SEARCH_STOP = frozenset("a an and are as at be but by for from has have i if in is it its me my of on or so that the "
+                        "then there this to was we were what when where which with you your".split())
+
+
+def search_words(q):
+    """User text -> the FTS5 terms searched: each token quoted (a trailing * keeps prefix search), stop words
+    dropped when other words remain, at most 20."""
     toks = re.findall(r'[^\s"]+', q or "")
-    parts = []
+    terms = []
     for t in toks[:20]:
         star = t.endswith("*") and len(t) > 1
         t = t.rstrip("*")
         if t:
-            parts.append('"' + t.replace('"', '""') + '"' + ("*" if star else ""))
-    return " ".join(parts)
+            terms.append((t.lower(), '"' + t.replace('"', '""') + '"' + ("*" if star else "")))
+    keep = [term for word, term in terms if word not in SEARCH_STOP]
+    return keep or [term for _, term in terms]
 
 
-def search(conn, q, limit=50, family=None):
-    """Full-text hits, best first. family: a session id; only hits in its fork family (the root
-    and every fork below it). A fork's inherited prefix is never a hit, so a message is found
-    once, under the session that owns it."""
-    fq = fts_query(q)
-    if not fq:
+def fts_query(q, any_word=False):
+    """User text -> a safe FTS5 query. any_word: the terms are OR-ed, else all must match (FTS5's implicit AND)."""
+    return (" OR " if any_word else " ").join(search_words(q))
+
+
+def _family_scope(conn, family):
+    root = db.one(conn, "SELECT root_session_id FROM v_fork_lineage WHERE session_id = ?", family) or family
+    return ("""AND e.session_id IN (SELECT s.session_id FROM session s LEFT JOIN v_fork_lineage fl ON fl.session_id = s.session_id
+                                     WHERE coalesce(fl.root_session_id, s.session_id) = ?)""", [root])
+
+
+def _asked_before(conn, session_id, seq):
+    """The prompt that led to a reply: the nearest earlier human prompt in the same session (its text, capped)."""
+    row = conn.execute("""
+        SELECT d.body, p.seq FROM v_main_entry p
+        JOIN content_block b ON b.entry_id = p.entry_id
+        JOIN search_doc d ON d.block_id = b.block_id AND d.kind = 'prompt'
+        WHERE p.session_id = ? AND p.seq < ? AND p.role = 'human'
+        ORDER BY p.seq DESC LIMIT 1""", (session_id, seq)).fetchone()
+    if row is None:
+        return None, None
+    return _cap(present.clean_title(_strip_fork_preamble(row["body"] or "")), 240), row["seq"]
+
+
+def _prompt_blocks(conn, cands):
+    """For each candidate reply / thinking block, the block of the prompt that led to it (the nearest earlier
+    human prompt of the same session): the question is often what one remembers, so its words count."""
+    import bisect
+    rows = conn.execute("""
+        SELECT b.block_id, e.session_id, e.seq, d.kind FROM content_block b
+        JOIN search_doc d ON d.block_id = b.block_id
+        JOIN v_main_entry e ON e.entry_id = b.entry_id
+        WHERE b.block_id IN (""" + ",".join("?" * len(cands)) + ")", [c["block_id"] for c in cands]).fetchall()
+    need = [r for r in rows if r["kind"] in ("reply", "thinking")]
+    if not need:
+        return {}
+    sessions = sorted({r["session_id"] for r in need})
+    prompts = {}
+    for r in conn.execute("""
+            SELECT e.session_id, e.seq, d.block_id FROM v_main_entry e
+            JOIN content_block b ON b.entry_id = e.entry_id
+            JOIN search_doc d ON d.block_id = b.block_id AND d.kind = 'prompt'
+            WHERE e.role = 'human' AND e.session_id IN (""" + ",".join("?" * len(sessions)) + """)
+            ORDER BY e.session_id, e.seq""", sessions):
+        prompts.setdefault(r["session_id"], ([], []))
+        prompts[r["session_id"]][0].append(r["seq"])
+        prompts[r["session_id"]][1].append(r["block_id"])
+    out = {}
+    for r in need:
+        seqs, ids = prompts.get(r["session_id"], ([], []))
+        i = bisect.bisect_left(seqs, r["seq"])
+        if i:
+            out[r["block_id"]] = ids[i - 1]
+    return out
+
+
+def search(conn, q, limit=50, family=None, sort="rank", kinds=None, log=None):
+    """Full-text hits (docs/features/search-recall.md).
+
+    family: a session id; only hits in its fork family (the root and every fork below it); None = everywhere.
+    A fork's inherited prefix is never a hit, so a message is found once, under the session that owns it.
+    sort: 'rank' (best first), 'oldest' or 'newest'. kinds: search_doc kinds to keep (default: all four).
+    Words are stemmed by the index (migration 0011) and stop words dropped (search_words). A hit need not hold
+    every word: hits are tiered by how many of the words they hold ("matched" of "words"), every-word hits first,
+    then those with fewer, down to half the words; the sort orders each tier. A reply (or thinking) holds the words
+    of the prompt it answered too, since the question is often what one remembers. Reply and thinking hits carry the
+    prompt that led to them ("asked"); every hit carries its date, title and project.
+    log: a dict (instance_id) -> the search is recorded in search_event and the row id is returned as
+    "search_id" on every hit, for /api/search/pick."""
+    if sort not in SEARCH_SORTS:
+        raise ValueError("sort must be one of " + ", ".join(SEARCH_SORTS))
+    kinds = [k for k in (kinds or SEARCH_KINDS) if k in SEARCH_KINDS] or list(SEARCH_KINDS)
+    limit = max(1, int(limit))
+    hits = _search_hits(conn, search_words(q), limit, family, sort, kinds)
+    if log is not None:
+        cur = conn.execute("""INSERT INTO search_event (query, family, sort, kinds, hit_count, instance_id)
+                              VALUES (?, ?, ?, ?, ?, ?)""",
+                           (q or "", family, sort, ",".join(kinds), len(hits), log.get("instance_id")))
+        for hit in hits:
+            hit["search_id"] = cur.lastrowid
+    return hits
+
+
+def _search_hits(conn, terms, limit, family, sort, kinds):
+    if not terms:
         return []
-    scope, args = "", [fq]
+    scope, args = "", []
     if family:
-        root = db.one(conn, "SELECT root_session_id FROM v_fork_lineage WHERE session_id = ?", family) or family
-        scope = """AND e.session_id IN (SELECT s.session_id FROM session s LEFT JOIN v_fork_lineage fl ON fl.session_id = s.session_id
-                                         WHERE coalesce(fl.root_session_id, s.session_id) = ?)"""
-        args.append(root)
-    rows = conn.execute(f"""
-        SELECT e.session_id, e.native_id, e.seq, e.role, e.timestamp, d.kind,
-               snippet(search_fts, 0, '[', ']', '…', 12) AS hit, t.title
+        scope, args = _family_scope(conn, family)
+    kind_scope = "AND d.kind IN (" + ",".join("?" * len(kinds)) + ")"
+    n = len(terms)
+    # 1. every candidate (any term) with what the sort needs; a message holds a term when it is in that term's set
+    cands = conn.execute(f"""
+        SELECT search_fts.rowid AS block_id, e.timestamp, e.seq, rank AS score
         FROM search_fts
         JOIN search_doc d ON d.block_id = search_fts.rowid
         JOIN content_block b ON b.block_id = search_fts.rowid
         JOIN v_main_entry e ON e.entry_id = b.entry_id
+        WHERE search_fts MATCH ? AND e.inherited = 0 {scope} {kind_scope}""",
+        (" OR ".join(terms), *args, *kinds)).fetchall()
+    if not cands:
+        return []
+    if n > 1:
+        sets = [{r[0] for r in conn.execute("SELECT rowid FROM search_fts WHERE search_fts MATCH ?", (t,))} for t in terms]
+        asked_of = _prompt_blocks(conn, cands)   # a reply or thinking block -> the prompt block it answered
+        tier = {c["block_id"]: sum(c["block_id"] in s or asked_of.get(c["block_id"]) in s for s in sets) for c in cands}
+    else:
+        tier = {c["block_id"]: 1 for c in cands}
+    floor = max(1, (n + 1) // 2)
+    cands = [c for c in cands if tier[c["block_id"]] >= floor]
+    if sort == "rank":
+        cands.sort(key=lambda c: (-tier[c["block_id"]], c["score"], c["timestamp"] or ""))
+    else:
+        cands.sort(key=lambda c: (-tier[c["block_id"]], c["timestamp"] or "", c["seq"]) if sort == "oldest"
+                   else (tier[c["block_id"]], c["timestamp"] or "", c["seq"]), reverse=(sort == "newest"))
+    chosen = cands[:limit]
+    # 2. the chosen hits in full (snippet needs the MATCH; the OR query marks whichever words are there)
+    ids = [c["block_id"] for c in chosen]
+    rows = {r["block_id"]: r for r in conn.execute(f"""
+        SELECT search_fts.rowid AS block_id, e.session_id, e.native_id, e.seq, e.role, e.timestamp, d.kind,
+               snippet(search_fts, 0, '[', ']', '…', 14) AS hit, t.title,
+               coalesce(dd.path, pr.dir_path) AS cwd
+        FROM search_fts
+        JOIN search_doc d ON d.block_id = search_fts.rowid
+        JOIN content_block b ON b.block_id = search_fts.rowid
+        JOIN v_main_entry e ON e.entry_id = b.entry_id
+        JOIN session s ON s.session_id = e.session_id
+        LEFT JOIN directory dd ON dd.directory_id = s.launch_directory_id
         LEFT JOIN v_session_title t ON t.session_id = e.session_id
-        WHERE search_fts MATCH ? AND e.inherited = 0 {scope}
-        ORDER BY rank LIMIT ?""", (*args, int(limit))).fetchall()
-    return [{"session_id": r["session_id"], "uuid": r["native_id"], "line": r["seq"], "role": r["role"],
-             "ts": r["timestamp"], "kind": r["kind"], "snippet": r["hit"], "title": present.clean_title(r["title"])}
-            for r in rows]
+        LEFT JOIN cc_session cs ON cs.session_id = e.session_id
+        LEFT JOIN cc_project pr ON pr.cc_project_id = cs.cc_project_id
+        WHERE search_fts MATCH ? AND search_fts.rowid IN ({",".join("?" * len(ids))})""",
+        (" OR ".join(terms), *ids))}
+    out = []
+    for c in chosen:
+        r = rows.get(c["block_id"])
+        if r is None:
+            continue
+        asked, asked_seq = (None, None)
+        if r["kind"] in ("reply", "thinking"):
+            asked, asked_seq = _asked_before(conn, r["session_id"], r["seq"])
+        k = tier[c["block_id"]]
+        out.append({"session_id": r["session_id"], "uuid": r["native_id"], "line": r["seq"], "role": r["role"],
+                    "ts": r["timestamp"], "kind": r["kind"], "snippet": r["hit"],
+                    "matched": k, "words": n, "all": 1 if k == n else 0,
+                    "title": present.clean_title(r["title"]),
+                    "project": present.project_label(r["cwd"]) if r["cwd"] else None,
+                    "asked": asked, "asked_line": asked_seq})
+    return out
+
+
+def search_pick(conn, search_id, session_id, native_id, rank):
+    """The user opened a hit of an earlier search: recorded on its search_event row."""
+    n = conn.execute("""UPDATE search_event SET picked_session_id = ?, picked_native_id = ?, picked_rank = ?,
+                        picked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE search_id = ?""",
+                     (session_id, native_id, int(rank) if rank else None, int(search_id))).rowcount
+    return {"ok": n == 1}
 
 
 # ------------------------------------------------------------------ Q11 health

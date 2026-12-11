@@ -767,10 +767,10 @@ def test_a7_no_side_effects(app):
 
 
 def test_a8_user_version_and_table(app):
-    """Acceptance 8, Data: user_version 10; session_label_event STRICT with the specified columns and index."""
+    """Acceptance 8, Data: user_version >= 10 (0011 came later); session_label_event STRICT with the specified columns and index."""
     db = app.db()
     try:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert db.execute("PRAGMA user_version").fetchone()[0] >= 10
         cols = [r[1] for r in db.execute("PRAGMA table_info(session_label_event)")]
         assert cols == ["event_id", "session_id", "label", "note", "set_by", "reason", "merge_id", "set_at"], cols
         info = {r[1]: r for r in db.execute("PRAGMA table_info(session_label_event)")}
@@ -902,8 +902,8 @@ def test_a8_purge_still_runs(app):
 
 
 def test_a9_health_migrations(app):
-    """Acceptance 9, Interface: /api/health keeps working and its migrations end with 0010.outcome-labels."""
+    """Acceptance 9, Interface: /api/health keeps working and its migrations include 0010.outcome-labels (0011 came later)."""
     app.label(C, "dead_end")
     st, h = app.get("/api/health")
     assert st == 200 and h["ok"] is True, h
-    assert h["migrations"][-1] == "0010.outcome-labels", h["migrations"]
+    assert "0010.outcome-labels" in h["migrations"] and h["migrations"][-1] == "0011.search-recall", h["migrations"]

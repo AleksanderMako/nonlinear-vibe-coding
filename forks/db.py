@@ -232,7 +232,7 @@ def export_app_data(conn, path):
 
 RESTORE_ORDER = ("app_instance", "launch_target", "permission_preset", "permission_preset_args", "app_setting",
                  "model_price", "anchor", "fork", "app_prompt", "prompt_attachment", "run", "session_pref",
-                 "view_event", "session_label_event")
+                 "view_event", "session_label_event", "search_event")
 REPLACE_TABLES = {"launch_target", "permission_preset", "permission_preset_args", "app_setting"}
 # Settings that describe this database's own rows (ids), meaningless in a rebuilt one: never restored.
 # The commit-link tables are exported but not restored either: they point at ingest-derived rows (git_repo,

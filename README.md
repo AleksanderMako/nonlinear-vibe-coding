@@ -70,14 +70,19 @@ come back from a backup.
 Search covers your prompts (including slash commands), Claude's replies and
 thinking. Tool output is indexed only after `POST /api/settings
 {"index_tool_output": true}`, which also indexes the tool output already
-ingested (setting it to false removes it again).
+ingested (setting it to false removes it again). Words are stemmed and stop
+words dropped; a message need not hold every word: hits holding all of them come
+first, then those holding fewer (down to half), tagged `k/n words`. A reply
+counts the words of the prompt it answered and shows that prompt. Every hit has
+its date; sort best / oldest / newest (`docs/features/search-recall.md`). Each
+search and the hit opened are recorded in `search_event`.
 
 ### Commands
 
     .venv/bin/python -m forks ingest        # full (incremental) scan now; alias: rescan
     .venv/bin/python -m forks health [--full]   # integrity, FTS, orphans, counts; exit 1 if not ok
     .venv/bin/python -m forks backup        # backup + export now
-    .venv/bin/python -m forks search WORDS  # full-text search (prompts, replies, thinking)
+    .venv/bin/python -m forks search WORDS [--sort oldest|newest] [--kinds prompt,reply] [--family SESSION]
     .venv/bin/python -m forks export FILE   # app rows as JSON
     .venv/bin/python -m forks purge [--yes] # drop archived rows of deleted transcripts no thread uses
     .venv/bin/python -m forks paths         # print the locations in use
@@ -277,13 +282,19 @@ from is highlighted (**◉ current**). The layout is d3's tree layout
   forked from and the cut line, a preview of the last message, **● running**
   while a run is active and **✗ failed** when the last run failed.
 - **Find in tree** (the box in the bar, key **/**): full-text search over every
-  message of the family (prompts, replies, thinking, the passages forks were made
-  from). Cards with hits light up with a hit count and the rest fade; the list
-  under the bar shows each hit with its card and a snippet. Click a hit, or
-  press **Enter** / **Shift+Enter** to walk them: the card is centred and
-  expanded at that message, with the words marked. Choosing a hit folds the
+  message of the family, or everywhere (the **this family / everywhere** choice
+  at the top of the list). Cards with hits light up with a hit count and the
+  rest fade; the list under the bar shows each hit with who wrote it, its date,
+  its card, a snippet, and for a reply the prompt it answered. **best / oldest /
+  newest** sorts the list; **messages / everything** leaves thinking and tool
+  output out or in. A hit holding only some of the words is tagged `k/n words`
+  and listed after the full matches. Click a hit, or press **Enter** /
+  **Shift+Enter** to walk them: the card is centred and expanded at that
+  message, with the words marked; a hit from another family (tagged with its
+  project) switches the tree to that family first. Choosing a hit folds the
   list away so the tree is clear; the hit count in the bar reopens or hides
   it, and the highlights stay until **Esc** clears the search.
+  (`docs/features/search-recall.md`)
 - **Open** shows that session on the main screen and the sidebar at its level
   (like clicking it in the sidebar; counts as opening it).
 - **Expand** shows the last four messages of the card (a fork's own messages,

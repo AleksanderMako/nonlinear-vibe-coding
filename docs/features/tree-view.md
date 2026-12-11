@@ -46,7 +46,9 @@ demand and replaces the main screen until closed.
     snippet. A hit (click, or Enter / Shift+Enter to walk them) centres the
     card and expands it at that message, with the search words marked.
     Choosing a hit folds the list; the hit count in the bar toggles it; the
-    card highlights stay until the search is cleared.
+    card highlights stay until the search is cleared. Since 2026-12-11 the list
+    has dates, sorts, a kinds filter, an everywhere scope and the prompt a reply
+    answered: `docs/features/search-recall.md`.
   - Fork from a card: highlight text in the card's expanded messages and fork
     from there, like in the thread panel; the new node appears in the tree
     without a reload.
