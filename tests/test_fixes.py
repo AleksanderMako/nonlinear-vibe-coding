@@ -103,8 +103,8 @@ def test_interrupted_rebuild_leaves_no_database(env, scanned, monkeypatch):
 # ------------------------------------------------------------------ m1
 def test_terminal_command_sets_config_dir_for_claude(svc, scanned, env, monkeypatch):
     from forks import actions
-    from forks.providers.claude_code import runner
-    monkeypatch.setattr(runner, "launch_terminal", lambda cmd: "terminal")
+    from forks import terminal
+    monkeypatch.setattr(terminal, "launch_terminal", lambda cmd: "terminal")
     out = actions.open_in_terminal(scanned, svc.runs, {"id": C, "launch": "terminal"})
     cd, rest = out["command"].split(" && ", 1)
     assert cd.startswith("cd ") and rest.startswith("CLAUDE_CONFIG_DIR=") and " claude --resume " in rest

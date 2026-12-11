@@ -1,15 +1,24 @@
 """Scan loop (design §11.2): a full sweep every 60 s, and every 2 s a live tail of sessions with an
-active or recently launched run (or open in a Claude Code process) plus run reconciliation."""
+active or recently launched run (or open in one of the tool's own processes) plus run reconciliation."""
 import threading
 import time
 import traceback
 
-from .. import commits, db, detect
-from ..providers.claude_code import ingest as cc_ingest
+from .. import commits, db, detect, providers
 
 FULL_SWEEP_S = 60
 FAST_POLL_S = 2
 BACKUP_CHECK_S = 3600
+
+
+def full_scan(conn):
+    """Every provider's full scan. The first provider's stats are the top level (the shape callers know);
+    every provider's are under "providers" (docs/features/provider-interface.md)."""
+    per = {}
+    for p in providers.providers():
+        per[p.key] = p.full_scan(conn)
+    first = per[providers.keys()[0]] if per else {}
+    return {**(first if isinstance(first, dict) else {}), "providers": per}
 
 
 class Scheduler:
@@ -40,7 +49,7 @@ class Scheduler:
     def sweep_once(self, conn, scan_commits=False):
         """One full sweep. The periodic loop also runs the commit scan (docs/features/commit-link.md: each repo at
         most every commit_scan_interval_s); a manual rescan (POST /api/ingest) only drains the hook queue."""
-        stats = cc_ingest.full_scan(conn)
+        stats = full_scan(conn)
         found = detect.detect_forks(conn)
         stats["detected_forks"] = len(found)
         stats["commits"] = commits.sweep(conn, scan=scan_commits)
@@ -73,16 +82,20 @@ class Scheduler:
 
     # -------------------------------------------------------------- live tail + reconciliation
     def tail_targets(self, conn):
-        return [r[0] for r in conn.execute("""
+        out = [r[0] for r in conn.execute("""
             SELECT session_id FROM run WHERE status IN ('starting', 'running', 'orphaned')
             UNION SELECT session_id FROM run WHERE status = 'launched' AND started_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-30 minutes')
-            UNION SELECT session_id FROM run WHERE ended_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minutes')
-            UNION SELECT p.session_id FROM cc_process p JOIN session s ON s.session_id = p.session_id""")]
+            UNION SELECT session_id FROM run WHERE ended_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minutes')""")]
+        for p in providers.providers():   # sessions open in one of the tool's own processes
+            for sid in p.live_session_ids(conn) or []:
+                if sid not in out:
+                    out.append(sid)
+        return out
 
     def fast_once(self, conn):
         self.runs.reconcile(conn)
         self.runs.fill_reported(conn)
-        return cc_ingest.tail_sessions(conn, self.tail_targets(conn))
+        return providers.tail(conn, self.tail_targets(conn))
 
     def _fast_loop(self):
         conn = db.connect()

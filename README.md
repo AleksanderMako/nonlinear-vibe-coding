@@ -82,6 +82,7 @@ search and the hit opened are recorded in `search_event`.
     .venv/bin/python -m forks ingest        # full (incremental) scan now; alias: rescan
     .venv/bin/python -m forks health [--full]   # integrity, FTS, orphans, counts; exit 1 if not ok
     .venv/bin/python -m forks backup        # backup + export now
+    .venv/bin/python -m forks providers     # the registered providers (docs/features/provider-interface.md)
     .venv/bin/python -m forks search WORDS [--sort oldest|newest] [--kinds prompt,reply] [--family SESSION]
     .venv/bin/python -m forks export FILE   # app rows as JSON
     .venv/bin/python -m forks purge [--yes] # drop archived rows of deleted transcripts no thread uses

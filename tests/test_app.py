@@ -254,10 +254,10 @@ def test_new_session_and_images(svc, scanned, env, tmp_path):
 
 def test_terminal_launch_records_run(svc, scanned, monkeypatch):
     from forks import actions
-    from forks.providers.claude_code import runner
+    from forks import terminal
     seen = []
-    monkeypatch.setattr(runner, "launch_terminal", lambda cmd: seen.append(cmd) or "terminal")
-    monkeypatch.setattr(runner, "launch_warp", lambda sid, cwd, cmd: seen.append(cmd) or None)
+    monkeypatch.setattr(terminal, "launch_terminal", lambda cmd: seen.append(cmd) or "terminal")
+    monkeypatch.setattr(terminal, "launch_warp", lambda sid, cwd, cmd: seen.append(cmd) or None)
     out = actions.open_in_terminal(scanned, svc.runs, {"id": C, "launch": "terminal"})
     assert out["launched"] == "terminal" and f"--resume {C}" in out["command"]
     out = actions.open_in_terminal(scanned, svc.runs, {"id": C, "launch": "warp"})

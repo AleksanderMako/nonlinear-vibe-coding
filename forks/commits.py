@@ -124,7 +124,7 @@ def _repo_for_path(conn, path, create=True):
     """The git_repo of a directory path: a checked directory row, the repo on disk, or the longest known toplevel
     containing it. None when unknown."""
     mid = files.machine_id(conn)
-    from .providers.claude_code import ingest as cc_ingest
+    from .ingest import git as cc_ingest
     row = conn.execute("SELECT directory_id, git_repo_id, checked_at FROM directory WHERE machine_id = ? AND path = ?",
                        (mid, path)).fetchone()
     if row is not None and row["checked_at"] is None:
@@ -160,7 +160,7 @@ def _guess_repo(conn, path):
 def resolve_repo(conn, common_dir=None, toplevel=None):
     """The repo a hook delivery names: a known common_dir, else whatever is on disk at either path. None if neither."""
     mid = files.machine_id(conn)
-    from .providers.claude_code import ingest as cc_ingest
+    from .ingest import git as cc_ingest
     for p in (common_dir,):
         if p:
             for cand in {p, os.path.realpath(p)}:

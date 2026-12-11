@@ -24,8 +24,7 @@ import threading
 import time
 import uuid
 
-from . import config, db, instance as inst
-from .providers.claude_code import ingest as cc_ingest, runner
+from . import config, db, instance as inst, providers
 
 TAIL_BYTES = 1024 * 1024
 ACTIVE = ("starting", "running", "orphaned")
@@ -53,7 +52,8 @@ def _size(path):
         return 0
 
 
-def preset_argv(conn, preset, provider="claude_code"):
+def preset_argv(conn, preset, provider):
+    """The argv a permission preset adds for a provider (docs/features/provider-interface.md rule 4)."""
     v = db.one(conn, "SELECT argv_json FROM permission_preset_args WHERE preset_key = ? AND provider = ?", preset, provider)
     if v is None:
         raise ValueError("unknown permission preset")
@@ -70,8 +70,10 @@ def directory_id(conn, path):
 
 def insert_run(conn, *, session_id, prompt_id, target, mode, model, preset, argv, cwd, owner_instance_id,
                transcript_path=None, stdin_format=None, stdin_payload_stored=None, shell_command=None,
-               status="starting", output_format="stream-json", provider="claude_code"):
+               status="starting", output_format=None, provider=None):
     """Insert a run row inside the caller's BEGIN IMMEDIATE; raises RunConflict when one is active."""
+    if not provider:
+        raise ValueError("insert_run needs the provider key")
     run_uuid = str(uuid.uuid4())
     rd = config.runs_dir()
     os.makedirs(rd, exist_ok=True)
@@ -112,8 +114,7 @@ class RunManager:
             r = conn.execute("""SELECT r.*, d.path AS cwd FROM run r LEFT JOIN directory d ON d.directory_id = r.cwd_directory_id
                                 WHERE r.run_id = ?""", (run_id,)).fetchone()
             argv = json.loads(r["argv_json"])
-            cfg = None if config.claude_dir_is_default() else config.claude_dir()
-            env = runner.child_env(argv[0], cfg)
+            env = providers.get(r["provider"]).child_env(argv[0])
             try:
                 with open(r["stdout_path"], "wb") as out, open(r["stderr_path"], "wb") as err:
                     proc = subprocess.Popen(argv, cwd=r["cwd"], env=env,
@@ -154,8 +155,9 @@ class RunManager:
         conn = db.connect()
         try:
             r = conn.execute("SELECT * FROM run WHERE run_id = ?", (run_id,)).fetchone()
-            tpath = cc_ingest.session_file_path(conn, r["session_id"])
-            fields = runner.parse_output(r["stdout_path"]) if r["stdout_path"] else {}
+            provider = providers.get(r["provider"])
+            tpath = provider.session_file_path(conn, r["session_id"])
+            fields = provider.parse_output(r["stdout_path"]) if r["stdout_path"] else {}
             result_text = fields.pop("result_text", None)
             if lost:
                 status, exit_code, sig = "lost", None, None
@@ -180,7 +182,7 @@ class RunManager:
                              [*cols.values(), run_id])
             if tpath and os.path.exists(tpath):
                 try:
-                    cc_ingest.ingest_session_file(conn, tpath)
+                    provider.ingest_session_file(conn, tpath)
                 except Exception:  # noqa: BLE001 - the scheduler retries
                     pass
         finally:
@@ -225,9 +227,9 @@ class RunManager:
     # -------------------------------------------------------------- while running
     def fill_reported(self, conn):
         """stream-json init event -> reported_* for runs still running."""
-        for r in conn.execute("""SELECT run_id, stdout_path FROM run WHERE status IN ('running', 'orphaned')
+        for r in conn.execute("""SELECT run_id, provider, stdout_path FROM run WHERE status IN ('running', 'orphaned')
                                  AND reported_native_session_id IS NULL AND stdout_path IS NOT NULL""").fetchall():
-            f = runner.parse_output(r["stdout_path"], max_bytes=256 * 1024)
+            f = providers.get(r["provider"]).parse_output(r["stdout_path"], max_bytes=256 * 1024)
             if f.get("reported_native_session_id"):
                 with db.write(conn):
                     conn.execute("""UPDATE run SET reported_native_session_id = ?, reported_model = ?, reported_cli_version = ?

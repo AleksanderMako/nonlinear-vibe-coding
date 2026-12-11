@@ -4,6 +4,7 @@
   ingest              full scan of the Claude Code data (incremental; = rescan), legacy import, fork detection
   health [--full]     integrity, FTS integrity, orphans, counts (exit 1 when not ok)
   backup              VACUUM INTO backups/forks-YYYYMMDD.db + export/app-YYYYMMDD.json
+  providers           the registered providers (key, label, capabilities, default, installed); exit 1 on a load error
   search QUERY        full-text search (--sort rank|oldest|newest, --kinds prompt,reply, --family SESSION);
                       words are stemmed, all-word hits come before some-word hits, reply hits carry the prompt
   export PATH         write the app tables as JSON
@@ -20,8 +21,8 @@ import json
 import sys
 import time
 
-from . import commits, config, db, detect, hooks, legacy, repo
-from .providers.claude_code import ingest as cc_ingest
+from . import commits, config, db, detect, hooks, legacy, providers, repo
+from .ingest.scheduler import full_scan
 from .service import prepare_database
 
 
@@ -38,7 +39,7 @@ def cmd_ingest(args):
     conn = db.connect()
     try:
         t0 = time.time()
-        stats = cc_ingest.full_scan(conn)
+        stats = full_scan(conn)
         leg = legacy.import_legacy(conn)
         found = detect.detect_forks(conn)
         stats.update(detected_forks=len(found))
@@ -59,6 +60,18 @@ def cmd_health(args):
         return 0 if h["ok"] else 1
     finally:
         conn.close()
+
+
+def cmd_providers(args):
+    """docs/features/provider-interface.md: the registered providers; exit 1 when a module failed to load."""
+    prepare_database()
+    with db.connection() as conn:
+        _print(providers.describe(conn))          # stdout: exactly one JSON document, the list
+    errs = providers.errors()
+    if errs:
+        print(json.dumps({"errors": errs}, indent=2), file=sys.stderr)
+        return 1
+    return 0
 
 
 def cmd_backup(args):
@@ -161,6 +174,7 @@ def main(argv=None):
     h.add_argument("--full", action="store_true", help="PRAGMA integrity_check instead of quick_check")
     h.set_defaults(fn=cmd_health)
     sub.add_parser("backup").set_defaults(fn=cmd_backup)
+    sub.add_parser("providers").set_defaults(fn=cmd_providers)
     s = sub.add_parser("search")
     s.add_argument("query", nargs="+")
     s.add_argument("--limit", type=int, default=20)

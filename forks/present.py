@@ -4,7 +4,7 @@ import os
 import re
 from urllib.parse import quote as urlquote
 
-from .providers.claude_code import paths
+from . import providers
 
 TAG_RE = re.compile(r"<[^>]*>|<[^>]*$")
 # An unclosed tag (a model echoing one) is stripped to the end of the text.
@@ -67,7 +67,7 @@ def text_blocks_with_images(text, marker_shas=None):
         path = m.group(1).strip()
         if marker_shas.get(path):
             out.append({"type": "image", "src": attachment_url(marker_shas[path])})
-        elif paths.is_servable_image(path):
+        elif providers.servable_image(path):
             out.append({"type": "image", "src": "/api/file?path=" + urlquote(path)})
         else:
             out.append({"type": "text", "text": m.group(0)})

@@ -9,7 +9,7 @@
               thread becomes 'adopted' (set_by 'auto') unless the user labelled it.
 """
 from . import db
-from .providers.claude_code import paths
+from .ids import is_session_id
 
 LABELS = ("adopted", "dead_end", "open")
 NOTE_MAX = 500
@@ -78,7 +78,7 @@ class Outcomes:
 
 def _check_id(conn, sid):
     a = _errors()
-    if not isinstance(sid, str) or not paths.UUID_RE.match(sid):
+    if not is_session_id(sid):
         raise a.BadRequest("id is required")
     if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
         raise a.NotFound("unknown session")

@@ -8,8 +8,8 @@ unless the database has to be rebuilt without a backup or export.
 import json
 import os
 
-from . import config, db
-from .providers.claude_code import ingest as cc_ingest, paths, runner
+from . import config, db, prompts, providers
+from .ids import is_session_id
 
 
 def legacy_files():
@@ -30,12 +30,13 @@ def _load(path):
         return {}
 
 
-def _session_placeholder(conn, ing, sid, path_hint):
-    conn.execute("INSERT INTO session (session_id, provider, native_session_id) VALUES (?, 'claude_code', ?) ON CONFLICT DO NOTHING",
-                 (sid, sid))
-    if path_hint and not db.one(conn, "SELECT 1 FROM cc_session WHERE session_id = ?", sid):
-        pid = ing.project(os.path.basename(os.path.dirname(path_hint)))
-        conn.execute("INSERT INTO cc_session (session_id, cc_project_id) VALUES (?, ?) ON CONFLICT DO NOTHING", (sid, pid))
+def _session_placeholder(conn, provider, sid, path_hint):
+    """A session row for a legacy fork whose transcript may be gone (the default provider owns legacy data)."""
+    if path_hint and provider.is_transcript_path(path_hint):
+        provider.register_session(conn, sid, path_hint)
+    else:
+        conn.execute("INSERT INTO session (session_id, provider, native_session_id) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                     (sid, provider.key, sid))
 
 
 def import_legacy(conn):
@@ -49,20 +50,20 @@ def import_legacy(conn):
         if not isinstance(f, dict):
             continue
         for sid in (fid, f.get("source")):
-            if isinstance(sid, str) and paths.UUID_RE.match(sid):
-                p = paths.find_transcript(sid)
+            if is_session_id(sid):
+                prov, p = providers.find_transcript(sid)
                 if p:
-                    cc_ingest.ingest_session_file(conn, p)
-    ing = cc_ingest.Ingester(conn)
+                    prov.ingest_session_file(conn, p)
+    provider = providers.default_for(conn)
     imported = []
     with db.write(conn):
         if db.get_setting(conn, "legacy_import_done") is not None:  # another process won the race
             return {"state": "already_done"}
         for sid, f in forks.items():
-            if not isinstance(f, dict) or not paths.UUID_RE.match(sid):
+            if not isinstance(f, dict) or not is_session_id(sid):
                 continue
-            hint = paths.find_transcript(sid) or f.get("path")
-            _session_placeholder(conn, ing, sid, hint)
+            hint = provider.find_transcript(sid) or f.get("path")
+            _session_placeholder(conn, provider, sid, hint)
             created = db.now_iso(float(f["created"])) if isinstance(f.get("created"), (int, float)) else db.now_iso()
             question = (f.get("question") or "").strip() or "(no question recorded)"
             pfile = os.path.join(prompts_dir, sid + ".txt")
@@ -81,7 +82,7 @@ def import_legacy(conn):
                              (sid, question, composed if composed is not None else question,
                               pfile if composed is not None else None, int(composed is None), created))
             else:
-                _session_placeholder(conn, ing, source, paths.find_transcript(source))
+                _session_placeholder(conn, provider, source, provider.find_transcript(source))
                 line = int(f.get("line") or 0)
                 pfile_id = db.one(conn, "SELECT file_id FROM session WHERE session_id = ?", source)
                 cut = conn.execute("SELECT native_id, native_type FROM entry WHERE file_id = ? AND seq = ? AND thread_key = ''",
@@ -106,7 +107,7 @@ def import_legacy(conn):
                                 ON CONFLICT DO NOTHING""",
                              (sid, source, cut_native, line, role, inherited, anchor_id, created))
                 if composed is None:
-                    composed = runner.build_prompt(selection, question, role or "assistant")
+                    composed = prompts.build_prompt(selection, question, role or "assistant")
                     reconstructed = 1
                 else:
                     reconstructed = 0

@@ -18,8 +18,8 @@ The same registry serves merge back (docs/features/merge-back.md): Focus.kind sa
 ("lean": the history before a cut, for a new thread; "merge": what a thread concluded, for its parent), and
 render_prefix(own_only=True) renders a thread's own messages. An implementation still only implements summarize().
 
-The Claude Code implementation (forks/providers/claude_code/summarizer.py) registers itself when this
-module is imported.
+The Claude Code implementation (the built-in provider's summarizer module) registers itself when the
+provider is loaded (forks.providers.builtin()).
 """
 import re
 from dataclasses import dataclass, field
@@ -138,14 +138,20 @@ def register(cls):
 
 def summarizer(conn):
     """The configured summariser (app_setting 'lean_summarizer'), the default when unset or unknown."""
+    from . import providers
+    providers.builtin()   # the built-in provider registers its summariser when loaded
     key = db.get_setting(conn, SETTING_SUMMARIZER)
     cls = REGISTRY.get(key) if isinstance(key, str) else None
     return (cls or REGISTRY[DEFAULT_KEY])()
 
 
 def runner_model_ok(name):
-    from .providers.claude_code import runner
-    return bool(runner.MODEL_RE.match(name or ""))
+    """Whether the default provider accepts the model name (for the lean_summary_model setting)."""
+    from . import providers
+    try:
+        return bool(name) and providers.default().check_model(name) is not None
+    except ValueError:
+        return False
 
 
 def summary_model(conn):
@@ -273,6 +279,3 @@ def render_prefix(conn, session_id, cut_seq=None, own_only=False):
     return Prefix(session_id=session_id, cut_seq=cut_seq, text=text, chars=len(text), messages=n,
                   tokens_at_cut=context_at(conn, session_id, cut))
 
-
-# The built-in summariser registers itself; importing it here keeps the registry complete for callers.
-from .providers.claude_code import summarizer as _cc_summarizer  # noqa: E402,F401

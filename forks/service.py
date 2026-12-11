@@ -11,7 +11,7 @@ import atexit
 import os
 import threading
 
-from . import config, db, legacy, migrate, runs
+from . import config, db, legacy, migrate, providers, runs
 from .ingest import files
 from .ingest.scheduler import Scheduler
 from .instance import Instance
@@ -55,7 +55,12 @@ def prepare_database():
                 db.set_setting(conn, "last_recovery", dict(rec, at=db.now_iso(), migrations=applied, export_restore=restored))
             finally:
                 conn.close()
-    return {"recovery": rec, "migrations": applied, "export_restore": restored}
+        conn = db.connect()   # docs/features/provider-interface.md rules 3 and 4: load and install the providers
+        try:
+            loaded = providers.load(conn)
+        finally:
+            conn.close()
+    return {"recovery": rec, "migrations": applied, "export_restore": restored, "providers": loaded}
 
 
 class Service:
@@ -74,6 +79,7 @@ class Service:
         self.startup = prepare_database()
         conn = db.connect()
         try:
+            self.startup["providers"] = providers.load(conn)
             self.instance = Instance(self.entrypoint, self.port)
             self.instance.register(conn)
             self.runs = runs.RunManager(self.instance.instance_id)

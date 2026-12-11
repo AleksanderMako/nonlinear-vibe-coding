@@ -13,12 +13,13 @@ import json
 import os
 import re
 import shutil
-import subprocess
+
+from ...prompts import build_prompt  # noqa: F401 - the fork_quote_v1 template lives in the core now
+from ...terminal import launch_terminal, launch_warp, sh_quote  # noqa: F401 - terminal launching is core
 
 MODEL_RE = re.compile(r"^[A-Za-z0-9.\-_\[\]]{1,64}$")
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 IMAGE_MAX_B64 = 8 * 1024 * 1024
-WARP_LAUNCH_DIR = os.path.expanduser("~/.warp/launch_configurations")
 
 
 def find_claude():
@@ -80,10 +81,6 @@ def interactive_argv(mode, session_id, model, add_dirs=()):
     return argv
 
 
-def sh_quote(s):
-    return "'" + s.replace("'", "'\\''") + "'"
-
-
 def interactive_command(cwd, argv, prompt_file=None):
     cmd = f"cd {sh_quote(cwd)} && " + " ".join(argv)
     if prompt_file:
@@ -131,43 +128,3 @@ def parse_output(path, max_bytes=None):
                 out[k_out] = int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
             out["result_text"] = o.get("result") if isinstance(o.get("result"), str) else None
     return out
-
-
-def launch_warp(session_id, cwd, command):
-    """Open a Warp tab running the command, via a launch configuration; falls back to Terminal."""
-    name = "claude-fork-" + session_id[:8]
-    os.makedirs(WARP_LAUNCH_DIR, exist_ok=True)
-    yaml = ("---\n"
-            f"name: {name}\n"
-            "windows:\n"
-            "  - tabs:\n"
-            f"      - title: fork {session_id[:8]}\n"
-            "        layout:\n"
-            f"          cwd: {json.dumps(cwd)}\n"
-            "          commands:\n"
-            f"            - exec: {json.dumps(command)}\n")
-    with open(os.path.join(WARP_LAUNCH_DIR, name + ".yaml"), "w") as f:
-        f.write(yaml)
-    try:
-        subprocess.run(["open", f"warp://launch/{name}"], check=True, timeout=10)
-        return "warp"
-    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
-        return launch_terminal(command)
-
-
-def launch_terminal(command):
-    script = command.replace("\\", "\\\\").replace('"', '\\"')
-    osa = f'tell application "Terminal"\nactivate\ndo script "{script}"\nend tell'
-    try:
-        subprocess.run(["osascript", "-e", osa], check=True, timeout=10)
-        return "terminal"
-    except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
-        return None
-
-
-def build_prompt(selection, question, role):
-    """The fork_quote_v1 template."""
-    who = "your earlier reply" if role == "assistant" else "my earlier message"
-    quoted = "\n".join("> " + line for line in selection.strip().splitlines())
-    return ("I'm picking this conversation up from a specific point. "
-            f"Regarding this passage from {who}:\n\n{quoted}\n\n{question.strip()}\n")

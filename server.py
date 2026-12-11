@@ -1,8 +1,8 @@
 """Backend for the Claude session fork UI: a thin HTTP layer over the SQLite model.
 
-Claude Code's transcripts (~/.claude) are ingested into the database by the forks package
-(forks/providers/claude_code), and every endpoint is a query over that model (forks/repo.py)
-or an action that writes it (forks/actions.py). See docs/data-model/03-design-final.md.
+Coding-tool transcripts are ingested into the database by the providers (forks/providers/, one package per
+tool, reached only through the registry forks.providers), and every endpoint is a query over that model
+(forks/repo.py) or an action that writes it (forks/actions.py). See docs/data-model/03-design-final.md.
 
     .venv/bin/python server.py [--port 8765]
 """
@@ -14,8 +14,8 @@ import sys
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from forks import actions, commits, db, labels, merge, repo, summarize
-from forks.providers.claude_code import ingest as cc_ingest, paths
+from forks import actions, commits, db, labels, merge, providers, repo, summarize
+from forks.ids import is_session_id
 from forks.service import Service
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -23,26 +23,31 @@ STATIC_DIR = os.path.join(APP_DIR, "static")
 SHA_RE = re.compile(r"^/api/attachment/([0-9a-f]{64})$")
 SETTING_KEYS = {"default_model", "default_preset", "default_launch", "ui_defaults_migrated", "index_tool_output",
                 "context_windows",   # {"<model name or substring>": tokens, "default": tokens} or null (built-in windows)
-                "lean_summarizer", "lean_summary_model"}   # docs/features/lean-fork.md: registry key / model, or null
+                "lean_summarizer", "lean_summary_model",   # docs/features/lean-fork.md: registry key / model, or null
+                "default_provider"}                        # docs/features/provider-interface.md: a registered key, or null
 
 SERVICE = None
 
 
 def _tail(conn, session_id):
     """Pick up lines appended since the last scan before answering (live tail)."""
-    p = cc_ingest.session_file_path(conn, session_id)
+    try:
+        provider = providers.for_session(conn, session_id)
+    except (LookupError, KeyError):
+        return
+    p = provider.session_file_path(conn, session_id)
     if p and os.path.exists(p):
-        cc_ingest.ingest_session_file(conn, p)
+        provider.ingest_session_file(conn, p)
 
 
 def _session_id_from(q):
     sid = q.get("id", [""])[0]
     path = q.get("path", [""])[0]
     if path:
-        if not paths.is_transcript_path(path):
+        if actions.provider_for_path(path) is None:
             raise actions.BadRequest("bad path")
         sid = os.path.basename(path)[:-6]
-    if not sid or not paths.UUID_RE.match(sid):
+    if not sid or not is_session_id(sid):
         raise actions.BadRequest("bad session id")
     return sid
 
@@ -103,15 +108,15 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/session":
                 sid = _session_id_from(q)
                 if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
-                    p = paths.find_transcript(sid)
+                    provider, p = providers.find_transcript(sid)
                     if not p:
                         raise actions.NotFound("unknown session")
-                    cc_ingest.ingest_session_file(conn, p)
+                    provider.ingest_session_file(conn, p)
                 _tail(conn, sid)
                 return self.send_json(repo.session_view(conn, sid))
             if u.path == "/api/thread":
                 sid = q.get("id", [""])[0]
-                if not paths.UUID_RE.match(sid or ""):
+                if not is_session_id(sid):
                     raise actions.NotFound("unknown fork")
                 _tail(conn, sid)
                 return self.send_json(repo.thread_view(conn, sid))
@@ -128,24 +133,24 @@ class Handler(SimpleHTTPRequestHandler):
                 sid = q.get("id", [""])[0]
                 if not sid:
                     raise actions.BadRequest("id is required")
-                if not paths.UUID_RE.match(sid):
+                if not is_session_id(sid):
                     raise actions.NotFound("unknown session")
                 fam = repo.tree(conn, sid)
                 # live tail of running nodes (like /api/session and /api/thread) and of forks whose copied
                 # transcript is not ingested yet, so a new fork shows the same in the tree and in /api/sessions
                 running = [n["id"] for n in fam["nodes"] if n["running"] or not n["message_count"]]
                 if running:
-                    cc_ingest.tail_sessions(conn, running)
+                    providers.tail(conn, running)
                     fam = repo.tree(conn, sid)
                 return self.send_json(fam)
             if u.path == "/api/file":
                 path = q.get("path", [""])[0]
-                if not paths.is_servable_image(path):
+                media_type = providers.servable_image(path) if path else None
+                if not media_type:
                     return self.send_json({"error": "not found"}, 404)
-                real = os.path.realpath(path)
-                with open(real, "rb") as f:
+                with open(os.path.realpath(path), "rb") as f:
                     data = f.read()
-                return self.send_bytes(data, paths.IMAGE_EXT[real.rsplit(".", 1)[-1].lower()])
+                return self.send_bytes(data, media_type)
             m = SHA_RE.match(u.path)
             if m:
                 row = repo.attachment(conn, m.group(1))
@@ -154,7 +159,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_bytes(bytes(row["content"]), row["media_type"], cache="max-age=31536000, immutable")
             if u.path == "/api/search":   # docs/features/search-recall.md
                 family = q.get("family", [""])[0] or None
-                if family and not paths.UUID_RE.match(family):
+                if family and not is_session_id(family):
                     raise actions.BadRequest("family must be a session id")
                 sort = q.get("sort", ["rank"])[0] or "rank"
                 if sort not in repo.SEARCH_SORTS:
@@ -169,14 +174,17 @@ class Handler(SimpleHTTPRequestHandler):
                 h["instance_id"] = SERVICE.instance.instance_id if SERVICE and SERVICE.instance else None
                 h["scheduler_error"] = SERVICE.scheduler.last_error if SERVICE and SERVICE.scheduler else None
                 h["startup"] = SERVICE.startup if SERVICE else None
+                h["providers"] = {"loaded": providers.keys(), "errors": providers.errors()}
                 return self.send_json(h)
+            if u.path == "/api/providers":   # docs/features/provider-interface.md
+                return self.send_json(providers.describe(conn))
             if u.path == "/api/commits":   # docs/features/commit-link.md
                 if q.get("sha", [""])[0]:
                     return self.send_json(commits.by_sha(conn, q["sha"][0]))
                 for key, fn in (("session", commits.session_commits), ("unshipped", commits.unshipped)):
                     sid = q.get(key, [""])[0]
                     if sid:
-                        if not paths.UUID_RE.match(sid):
+                        if not is_session_id(sid):
                             raise actions.NotFound("unknown session")
                         return self.send_json(fn(conn, sid))
                 raise actions.BadRequest("one of session, sha or unshipped is required")
@@ -261,11 +269,16 @@ class Handler(SimpleHTTPRequestHandler):
                 lm = body.get("lean_summary_model")
                 if lm is not None and not (isinstance(lm, str) and lm and summarize.runner_model_ok(lm)):
                     raise actions.BadRequest("lean_summary_model must be a model name or null")
+                dp = body.get("default_provider")
+                if dp is not None and (not isinstance(dp, str) or dp not in providers.keys()):
+                    raise actions.BadRequest("default_provider must be one of " + ", ".join(providers.keys()) + ", or null")
                 for k, v in body.items():
                     db.set_setting(conn, k, v)
                 out = {"ok": True}
-                if "index_tool_output" in body:  # backfill (or remove) tool output already ingested
-                    out["search_maintenance"] = cc_ingest.Ingester(conn).maintain_search_docs()
+                if "index_tool_output" in body:  # backfill (or remove) tool output already ingested, for every provider
+                    by = {p.key: p.maintain_search_docs(conn) for p in providers.providers()}
+                    first = by[providers.keys()[0]] or {}
+                    out["search_maintenance"] = {**(first if isinstance(first, dict) else {}), "by_provider": by}
                 return self.send_json(out)
         return self.send_json({"error": "not found"}, 404)
 

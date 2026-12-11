@@ -14,7 +14,7 @@ import re
 import uuid
 
 from . import db, present, repo, summarize
-from .providers.claude_code import ingest as cc_ingest
+from . import providers
 
 MODES = ("verbatim", "summary")
 SELECTION_MAX = 200
@@ -91,10 +91,11 @@ def create(conn, body):
     th = _thread(conn, tid)
     if th is None:
         raise a.BadRequest("not a thread: it has no parent")
-    p = cc_ingest.session_file_path(conn, tid)   # the latest reply is ingested, as GET /api/thread would
+    provider = providers.for_session(conn, tid)
+    p = provider.session_file_path(conn, tid)   # the latest reply is ingested, as GET /api/thread would
     if p and not conn.in_transaction:
         try:
-            cc_ingest.ingest_session_file(conn, p)
+            provider.ingest_session_file(conn, p)
         except OSError:
             pass
     if repo.activity(conn, tid)["running"]:
