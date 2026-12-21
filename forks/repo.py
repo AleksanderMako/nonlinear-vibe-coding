@@ -185,6 +185,7 @@ def list_sessions(conn):
     mstates = merge.states(conn)
     ccount = commits.counts_by_session(conn)
     oc = labels.Outcomes(conn)
+    capabilities = {p.key: sorted(p.capabilities) for p in providers.providers()}
     out = []
     for r in rows:
         fork = forks.get(r["session_id"])
@@ -195,6 +196,7 @@ def list_sessions(conn):
         mtime = _epoch(r["last_activity_at"]) or ((r["mtime_ns"] or 0) / 1e9)
         out.append({
             "id": r["session_id"], "path": r["path"] or file_path(conn, r["session_id"]), "provider": r["provider"],
+            "capabilities": capabilities.get(r["provider"], []),
             "project": present.project_label(r["cwd"]), "cwd": r["cwd"], "title": title,
             "titleSource": r["title_source"], "firstPrompt": present.short_title(first.get(r["session_id"]), 300),
             "mtime": mtime, "size": r["size_bytes"], "messageCount": r["message_count"],
@@ -607,7 +609,7 @@ def _search_hits(conn, terms, limit, family, sort, kinds):
     ids = [c["block_id"] for c in chosen]
     rows = {r["block_id"]: r for r in conn.execute(f"""
         SELECT search_fts.rowid AS block_id, e.session_id, e.native_id, e.seq, e.role, e.timestamp, d.kind,
-               snippet(search_fts, 0, '[', ']', '…', 14) AS hit, t.title,
+               snippet(search_fts, 0, '[', ']', '…', 14) AS hit, t.title, s.provider,
                coalesce(dd.path, pr.dir_path) AS cwd
         FROM search_fts
         JOIN search_doc d ON d.block_id = search_fts.rowid
@@ -630,7 +632,7 @@ def _search_hits(conn, terms, limit, family, sort, kinds):
             asked, asked_seq = _asked_before(conn, r["session_id"], r["seq"])
         k = tier[c["block_id"]]
         out.append({"session_id": r["session_id"], "uuid": r["native_id"], "line": r["seq"], "role": r["role"],
-                    "ts": r["timestamp"], "kind": r["kind"], "snippet": r["hit"],
+                    "ts": r["timestamp"], "provider": r["provider"], "kind": r["kind"], "snippet": r["hit"],
                     "matched": k, "words": n, "all": 1 if k == n else 0,
                     "title": present.clean_title(r["title"]),
                     "project": present.project_label(r["cwd"]) if r["cwd"] else None,

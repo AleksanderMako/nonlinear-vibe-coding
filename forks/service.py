@@ -39,6 +39,8 @@ def prepare_database():
             applied = migrate.migrate(tmp)
             conn = db.connect(tmp)
             try:
+                if db.newest_export():
+                    providers.load(conn)  # restored session rows reference their provider
                 restored = db.restore_newest_usable_export(conn, files.machine_id(conn))
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             finally:

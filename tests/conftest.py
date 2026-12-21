@@ -40,6 +40,7 @@ def env(tmp_path, monkeypatch):
                 with open(fp, "wb") as f:
                     f.write(data.replace(FIXTURE_CWD.encode(), real.encode()).replace(ENC.encode(), enc.encode()))
     os.rename(claude / "projects" / ENC, claude / "projects" / enc)
+    monkeypatch.setenv("CLAUDE_FORKS_CODEX_DIR", str(tmp_path / "codex"))
     monkeypatch.setenv("CLAUDE_FORKS_HOME", str(home))
     monkeypatch.delenv("CLAUDE_FORKS_DB", raising=False)
     monkeypatch.setenv("CLAUDE_FORKS_CLAUDE_DIR", str(claude))

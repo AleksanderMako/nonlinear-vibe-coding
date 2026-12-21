@@ -35,7 +35,7 @@ core. A test double standing in for such a provider is the proof.
    `session.provider`, `run.provider` and `source_file.provider`; no core module writes the literal
    `'claude_code'`.
 3. **Discovery.** At startup (after migrations, before any ingest or request) the registry loads, in
-   this order: the built-in `claude_code` provider; every `provider` row whose `adapter_module` names an
+   this order: the built-in providers (`claude_code`, then read-only `codex`); every `provider` row whose `adapter_module` names an
    importable module other than the built-in; every module named in the environment variable
    `CLAUDE_FORKS_PROVIDERS` (comma-separated module paths). A module provides the object
    `PROVIDER` (an instance of the interface). A module that fails to import, or whose `PROVIDER` is

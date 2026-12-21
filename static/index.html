@@ -755,7 +755,7 @@ function renderList() {
     d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${hd && dead ? `<span class="dead-n" title="threads labelled dead end, hidden">(${dead} dead)</span>` : ''}${outcomeTag(s, () => sideDeadAncestor(s.id))}${leanTag(s.fork && s.fork.lean)}${mergeTags(s.merges)}${ctxGauge(s.usage)}</div>`;
+      <div class="sub"><span>${esc(s.provider)}</span><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${hd && dead ? `<span class="dead-n" title="threads labelled dead end, hidden">(${dead} dead)</span>` : ''}${outcomeTag(s, () => sideDeadAncestor(s.id))}${leanTag(s.fork && s.fork.lean)}${mergeTags(s.merges)}${ctxGauge(s.usage)}</div>`;
     d.onclick = () => { navTo(s); if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -789,10 +789,11 @@ async function openSession(s) {
   mergeStrip('#continueMerges', s.id, null, true);
 }
 
-const sessionQuery = s => s.path ? 'path=' + encodeURIComponent(s.path) : 'id=' + encodeURIComponent(s.id);
+const sessionCan = (id, cap) => byId()[id]?.capabilities?.includes(cap) ?? true;
+const sessionQuery = s => 'id=' + encodeURIComponent(s.id);
 function renderTranscript(data) {
   if (data.meta.title) $('#title').textContent = data.meta.title;
-  const metaText = [data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
+  const metaText = [data.provider, data.meta.cwd, data.meta.gitBranch, data.messages.length + ' messages'].filter(Boolean).join('  ·  ');
   $('#meta').textContent = metaText; $('#meta').title = metaText;
   $('#usage').innerHTML = outcomeTag(data, () => state.current && sideDeadAncestor(state.current.id)) + leanTag(state.current && state.current.fork && state.current.fork.lean) + commitChip(data.commit_count, data.commits) + ctxGauge(data.usage, true);
   state.forks = data.forks || [];
@@ -1034,6 +1035,8 @@ document.addEventListener('mouseup', e => {
     const card = msgEl.closest('.tcard');
     if (!!card !== isTreeOpen()) { fab.style.display = 'none'; return; }  // only the visible screen forks
     const inThread = !!msgEl.closest('#threadMsgs');
+    const sourceId = card ? card.dataset.id : inThread ? state.thread : state.current?.id;
+    if (!sessionCan(sourceId, 'prefix_fork') && !sessionCan(sourceId, 'lean_fork')) { fab.style.display = 'none'; return; }
     if (inThread && !state.threadPath) { fab.style.display = 'none'; return; }
     const range = sel.getRangeAt(0), rect = range.getBoundingClientRect();
     let offset = null;
@@ -1114,7 +1117,7 @@ $('#rootGo').onclick = async () => {
 
 // ------------------------------------------------------------ continue a session in the main pane
 function setComposer(data) {
-  const c = $('#composer'); c.classList.add('show');
+  const c = $('#composer'); c.classList.toggle('show', sessionCan(data.id, 'headless'));
   const st = $('#continueStatus');
   const warn = !data.running && !data.error && data.deniedCount ? deniedText(data) : '';
   st.className = 'status' + (data.error ? ' err' : data.running ? ' work' : warn ? ' warn' : '');
@@ -1648,6 +1651,7 @@ function makeCard(n) {
 
 function fillCard(c, n) {
   const el = c.el;
+  el.querySelector('[data-a=send]').hidden = !sessionCan(n.id, 'headless');
   el.classList.toggle('root', !n.parent_id);
   el.classList.toggle('current', n.id === tree.current);
   el.classList.toggle('mainsession', n.id === tree.main && tree.main !== tree.current);
@@ -1871,7 +1875,7 @@ function renderFind() {
     const node = tree.nodes[h.session_id], title = node ? node.title : (h.title || h.session_id);
     const who = h.role === 'human' ? 'you' : h.role === 'command' ? 'command' : h.kind === 'reply' ? 'reply' : h.kind === 'tool_output' ? 'tool' : esc(h.kind);
     return `<div class="hit${i === f.idx ? ' cur' : ''}${h.all ? '' : ' some'}" data-i="${i}" title="${esc(findDate(h.ts))}${node ? '' : ' · another family: click switches the tree'}">
-      <div class="t"><span>${who}</span><span class="d">${esc(findDate(h.ts))}</span><b title="${esc(title)}">${esc(title)}</b>${node ? '' : `<em title="in another family${h.project ? ' (' + esc(h.project) + ')' : ''}">↗ ${esc(h.project || 'elsewhere')}</em>`}${h.all ? '' : '<i title="only some of the words match">some words</i>'}</div>
+      <div class="t"><span>${esc(h.provider)}</span><span>${who}</span><span class="d">${esc(findDate(h.ts))}</span><b title="${esc(title)}">${esc(title)}</b>${node ? '' : `<em title="in another family${h.project ? ' (' + esc(h.project) + ')' : ''}">↗ ${esc(h.project || 'elsewhere')}</em>`}${h.all ? '' : '<i title="only some of the words match">some words</i>'}</div>
       <div class="s">${esc(h.snippet).replace(/\[([^\]]*)\]/g, '<mark class="find">$1</mark>')}</div>
       ${h.asked ? `<div class="a" title="the prompt this answered">↳ ${esc(h.asked)}</div>` : ''}</div>`; }).join('')
     : `<div class="none">no message ${f.scope === 'family' ? 'in this family' : 'anywhere'} matches${f.kinds === 'messages' ? ' (prompts and replies; try everything)' : ''}</div>`);

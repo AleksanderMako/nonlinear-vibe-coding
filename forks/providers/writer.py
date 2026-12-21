@@ -15,6 +15,30 @@ ROLES = {"human": "human", "user": "human", "assistant": "assistant"}
 SEARCH_KIND = {"human": "prompt", "assistant": "reply"}
 
 
+def maintain_tool_output(conn, provider, clean_text):
+    """Apply the shared index_tool_output setting to one provider's stored blocks."""
+    added = removed = 0
+    with db.write(conn):
+        if db.get_setting(conn, "index_tool_output", False):
+            rows = conn.execute("""SELECT b.block_id, b.text FROM session s JOIN entry e USING(session_id)
+                                   JOIN content_block b USING(entry_id)
+                                   LEFT JOIN content_block p ON p.block_id = b.parent_block_id
+                                   WHERE s.provider = ? AND b.text IS NOT NULL AND b.text <> ''
+                                     AND (b.block_type = 'tool_result' OR (b.block_type = 'text' AND p.block_type = 'tool_result'))
+                                     AND NOT EXISTS (SELECT 1 FROM search_doc d WHERE d.block_id = b.block_id)""", (provider,))
+            for block_id, text in rows.fetchall():
+                body = clean_text(text)
+                if body:
+                    conn.execute("INSERT INTO search_doc (block_id, kind, body) VALUES (?, 'tool_output', ?)", (block_id, body))
+                    added += 1
+        else:
+            removed = conn.execute("""DELETE FROM search_doc WHERE kind = 'tool_output' AND block_id IN (
+                                      SELECT b.block_id FROM search_doc d JOIN content_block b USING(block_id)
+                                      JOIN entry e USING(entry_id) JOIN session s USING(session_id)
+                                      WHERE d.kind = 'tool_output' AND s.provider = ?)""", (provider,)).rowcount
+    return {"tool_output_added": added, "tool_output_removed": removed}
+
+
 class TranscriptWriter:
     def __init__(self, conn, provider_key, path, session_id, cwd, native_session_id=None):
         self.conn = conn

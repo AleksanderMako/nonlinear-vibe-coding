@@ -1,6 +1,6 @@
 """The provider registry (docs/features/provider-interface.md). The core gets a provider from here and only here.
 
-Loading (rule 3): the built-in claude_code provider; then every `provider` row whose adapter_module names an
+Loading (rule 3): the built-in Claude Code and Codex providers; then every `provider` row whose adapter_module names an
 importable module (other than the built-in's); then every module in CLAUDE_FORKS_PROVIDERS (comma-separated).
 A module provides PROVIDER, an instance of forks.providers.base.Provider. A module that fails to import, has no
 PROVIDER or whose key is already taken is reported (errors()) and skipped; the app starts anyway. After loading,
@@ -48,8 +48,8 @@ def _ensure_builtin():
     if _builtin_done:
         return
     _builtin_done = True
-    mod = importlib.import_module(BUILTIN_MODULE)
-    register(mod.PROVIDER)
+    for module in (BUILTIN_MODULE, "forks.providers.codex"):
+        register(importlib.import_module(module).PROVIDER)
 
 
 def builtin():

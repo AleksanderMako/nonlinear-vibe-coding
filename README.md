@@ -2,6 +2,7 @@
 
 Browse your Claude Code sessions by recency, open one, highlight any passage,
 and start a new Claude session that continues from exactly that point.
+Local Codex sessions appear alongside them for browsing and full-text search.
 
 ## Run
 
@@ -33,12 +34,21 @@ Everything the app knows lives in one SQLite database (schema and rationale:
   output, per-thread model and permission choices, defaults) is stored only
   there.
 
+The built-in Codex provider reads `rollout-*.jsonl` directly from
+`$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions` (default
+`~/.codex`). The regular scan and `python -m forks ingest` pick them up.
+Open a session to refresh it, or use **Explore as tree → Find → everywhere**
+to search across tools. Prompts and replies are searchable. Tool calls and
+results appear in the transcript, and tool output follows the existing
+indexing setting. Codex support is read-only and works without the Codex CLI.
+
 ### Where
 
 | What | Default | Override |
 |---|---|---|
 | app data directory | `~/Library/Application Support/claude-session-forks/` | `CLAUDE_FORKS_HOME` |
 | database | `<app data>/forks.db` (WAL: also `-wal`, `-shm`) | `CLAUDE_FORKS_DB` |
+| Codex data read | `$CODEX_HOME` or `~/.codex` | `CLAUDE_FORKS_CODEX_DIR` |
 | Claude Code data read | `~/.claude` | `CLAUDE_FORKS_CLAUDE_DIR` (fixtures; runs then get `CLAUDE_CONFIG_DIR`) |
 | legacy `forks.json` / `prompts/` | the repo directory | `CLAUDE_FORKS_LEGACY_DIR` |
 | run output | `<app data>/runs/<run-uuid>.out/.err` (stream-json) | |

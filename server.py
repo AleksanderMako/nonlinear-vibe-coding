@@ -36,17 +36,15 @@ def _tail(conn, session_id):
     except (LookupError, KeyError):
         return
     p = provider.session_file_path(conn, session_id)
-    if p and os.path.exists(p):
+    if p and os.path.isfile(p) and provider.is_transcript_path(p):
         provider.ingest_session_file(conn, p)
 
 
-def _session_id_from(q):
+def _session_id_from(conn, q):
     sid = q.get("id", [""])[0]
     path = q.get("path", [""])[0]
     if path:
-        if actions.provider_for_path(path) is None:
-            raise actions.BadRequest("bad path")
-        sid = os.path.basename(path)[:-6]
+        sid = actions.session_from_path(conn, path)
     if not sid or not is_session_id(sid):
         raise actions.BadRequest("bad session id")
     return sid
@@ -106,12 +104,14 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/sessions":
                 return self.send_json(repo.list_sessions(conn))
             if u.path == "/api/session":
-                sid = _session_id_from(q)
+                sid = _session_id_from(conn, q)
                 if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
                     provider, p = providers.find_transcript(sid)
                     if not p:
                         raise actions.NotFound("unknown session")
                     provider.ingest_session_file(conn, p)
+                    if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
+                        raise actions.NotFound("session transcript is unavailable")
                 _tail(conn, sid)
                 return self.send_json(repo.session_view(conn, sid))
             if u.path == "/api/thread":
@@ -121,7 +121,7 @@ class Handler(SimpleHTTPRequestHandler):
                 _tail(conn, sid)
                 return self.send_json(repo.thread_view(conn, sid))
             if u.path == "/api/fork/estimate":   # docs/features/lean-fork.md: what a fork at this cut would inherit
-                sid = _session_id_from(q)
+                sid = _session_id_from(conn, q)
                 try:
                     line = int(q.get("line", [""])[0])
                 except ValueError:
@@ -189,11 +189,11 @@ class Handler(SimpleHTTPRequestHandler):
                         return self.send_json(fn(conn, sid))
                 raise actions.BadRequest("one of session, sha or unshipped is required")
             if u.path == "/api/merges":   # docs/features/merge-back.md: merges into a session
-                return self.send_json(merge.listing(conn, _session_id_from(q)))
+                return self.send_json(merge.listing(conn, _session_id_from(conn, q)))
             if u.path == "/api/label":    # docs/features/outcome-labels.md
                 return self.send_json(labels.detail(conn, q.get("id", [""])[0]))
             if u.path == "/api/costs":
-                return self.send_json(repo.costs(conn, _session_id_from(q)))
+                return self.send_json(repo.costs(conn, _session_id_from(conn, q)))
             if u.path == "/api/runs":
                 rid = q.get("run_id", [None])[0]
                 sid = q.get("session_id", [None])[0] or q.get("id", [None])[0]

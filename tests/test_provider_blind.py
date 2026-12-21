@@ -435,7 +435,7 @@ def test_a3_listed_in_providers_health_and_cli(app):
     r = run_cli("providers")
     assert r.returncode == 0, (r.stdout, r.stderr)
     cli = json.loads(r.stdout)
-    assert [p["key"] for p in cli] == ["claude_code", "fake"], cli
+    assert [p["key"] for p in cli] == ["claude_code", "codex", "fake"], cli
     by_key = {p["key"]: p for p in ps}
     for p in cli:
         assert p == by_key[p["key"]], (p, by_key[p["key"]])
@@ -488,7 +488,7 @@ def test_a3_provider_row_loads_module_without_env(app):
     r = run_cli("providers", drop=("CLAUDE_FORKS_PROVIDERS",))
     assert r.returncode == 0, (r.stdout, r.stderr)
     cli = json.loads(r.stdout)
-    assert [p["key"] for p in cli] == ["claude_code", "fake"], cli
+    assert [p["key"] for p in cli] == ["claude_code", "codex", "fake"], cli
 
 
 def test_a3_bad_modules_reported_and_server_answers(fake_env, monkeypatch):

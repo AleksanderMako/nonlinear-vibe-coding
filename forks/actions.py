@@ -77,6 +77,22 @@ def provider_for_path(path):
     return None
 
 
+def session_from_path(conn, path):
+    provider = provider_for_path(path)
+    if provider is None:
+        raise BadRequest("bad path")
+    sql = """SELECT s.session_id FROM session s JOIN source_file f ON f.file_id = s.file_id
+             WHERE s.provider = ? AND f.path IN (?, ?)"""
+    args = (provider.key, path, os.path.realpath(path))
+    sid = db.one(conn, sql, *args)
+    if sid is None and os.path.isfile(path):
+        provider.ingest_session_file(conn, path)
+        sid = db.one(conn, sql, *args)
+    if sid is None:
+        raise NotFound("unknown transcript")
+    return sid
+
+
 def session_provider(conn, sid):
     try:
         return providers.for_session(conn, sid)
@@ -197,16 +213,11 @@ def _launch(conn, mgr, provider, *, sid, prompt_id, target, mode, model, preset,
 def fork(conn, mgr, body):
     path = body.get("path") or ""
     sid = body.get("session_id") or body.get("id")
-    provider = None
     if path:
-        provider = provider_for_path(path)
-        if provider is None:
-            raise BadRequest("bad path")
-        sid = os.path.basename(path)[:-6]
-    if not sid or not is_session_id(sid):
+        sid = session_from_path(conn, path)
+    if not is_session_id(sid):
         raise BadRequest("bad session id")
-    if provider is None or db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
-        provider = session_provider(conn, sid)
+    provider = session_provider(conn, sid)
     try:
         line = int(body["line"])
     except (KeyError, TypeError, ValueError):
@@ -365,6 +376,7 @@ def new_session(conn, mgr, body):
             raise BadRequest(f"unknown provider: {pkey}") from None
     else:
         provider = providers.default_for(conn)
+    need(provider, "headless" if target == "inline" else "interactive")
     model = provider.check_model(body.get("model") or None)
     preset = _preset(conn, body.get("perm"))
     image_blocks = provider.clean_images(body.get("images"))
@@ -398,12 +410,11 @@ def ask(conn, mgr, body, kind):
     sid = body.get("id") or body.get("session_id")
     path = body.get("path") or ""
     if path:
-        if provider_for_path(path) is None:
-            raise BadRequest("bad path")
-        sid = os.path.basename(path)[:-6]
+        sid = session_from_path(conn, path)
     if not sid or not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", sid):
         raise NotFound("unknown fork" if kind == "thread_follow_up" else "unknown session")
     provider = session_provider(conn, sid)
+    need(provider, "headless")
     question = (body.get("question") or "").strip()
     if not question:
         raise BadRequest("a question is required")

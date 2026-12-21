@@ -20,6 +20,7 @@ import time
 import psutil
 
 from ... import db
+from ..writer import maintain_tool_output
 from ...ingest import files
 from ...ingest.git import check_directory, git_info, upsert_git_repo  # noqa: F401
 from . import paths
@@ -1006,19 +1007,7 @@ class Ingester:
                 if body:
                     c.execute("INSERT INTO search_doc (block_id, kind, body) VALUES (?, 'prompt', ?)", (r["block_id"], body))
                     stats["commands"] += 1
-            if db.get_setting(c, "index_tool_output", False):
-                for r in c.execute("""SELECT b.block_id, b.text FROM content_block b
-                                      LEFT JOIN content_block p ON p.block_id = b.parent_block_id
-                                      WHERE b.text IS NOT NULL AND b.text <> ''
-                                        AND (b.block_type = 'tool_result'
-                                             OR (b.block_type = 'text' AND p.block_type = 'tool_result'))
-                                        AND NOT EXISTS (SELECT 1 FROM search_doc d WHERE d.block_id = b.block_id)""").fetchall():
-                    body = clean_text(r["text"])
-                    if body:
-                        c.execute("INSERT INTO search_doc (block_id, kind, body) VALUES (?, 'tool_output', ?)", (r["block_id"], body))
-                        stats["tool_output_added"] += 1
-            else:
-                stats["tool_output_removed"] = c.execute("DELETE FROM search_doc WHERE kind = 'tool_output'").rowcount
+            stats.update(maintain_tool_output(c, PROVIDER, clean_text))
         return stats
 
     def full_scan(self):
