@@ -103,7 +103,12 @@ search and the hit opened are recorded in `search_event`.
 
 HTTP equivalents while the app runs: `GET /api/health`, `GET /api/search?q=`,
 `POST /api/ingest`, `POST /api/backup` (all endpoints:
-`docs/data-model/04-interface.md`). To browse the database:
+`docs/data-model/04-interface.md`). The app listens on this machine only. It
+answers 403 to a request whose `Host` is not its own address (`127.0.0.1`,
+`localhost` or `[::1]`, with its port), and to a POST whose `Origin` header is
+anything but that address, so a web page you visit cannot answer an approval or
+change a setting. A request without `Origin`, such as curl's, is accepted: any
+program on this machine can use the API. To browse the database:
 `.venv/bin/datasette "$HOME/Library/Application Support/claude-session-forks/forks.db"`.
 For ad-hoc writes with the macOS `sqlite3` CLI run `PRAGMA trusted_schema=ON;`
 first (the full-text index is maintained by triggers).
@@ -224,6 +229,56 @@ same thread again replaces its pending merge. The parent's row and card carry
 "N to merge" while merges wait; a thread whose merge was sent carries
 "merged". See `docs/features/merge-back.md`.
 
+## Inbox
+
+**Inbox** (sidebar header, with a count) lists what needs you across all
+sessions:
+
+- tool calls waiting for approval;
+- failed runs;
+- runs in which Claude Code denied a tool call or an approval timed out (a call
+  you denied yourself does not count);
+- merges waiting on a parent;
+- finished replies you have not looked at;
+- edits that are in no commit. Only files inside a git work tree count, and only
+  edits made with Claude Code's edit tools, not by shell commands. A session is
+  left out while a run is active on it or when it is itself labelled `dead end`.
+
+For runs, only the latest one started in the app counts, not what you run in a
+terminal. Edits in a git work tree count whether the session ran in the app or
+in a terminal. Clicking an entry opens its session at the end.
+
+A failed, denied or finished run leaves the inbox once it counts as **seen**:
+
+- you open its session on the main screen or in the thread panel after the run
+  ended;
+- or the session is already open there when the run ends, and the window is
+  visible and has the focus. If the window is hidden or another one has the
+  focus, the run counts as seen when you come back to the window.
+
+While the tree view (see "Explore as tree") covers the main screen, a session
+behind it does not count as open. A run that ends then stays in the inbox after
+you close the tree, until you open the session again or leave the window and
+come back.
+
+× hides one entry, **Dismiss all** every entry that has a ×. After that, a newer
+run of the session gives a new run entry, and a newer edit brings the edits
+entry back; a newer edit does not bring back a run. Approvals and merges have no
+×. An approval goes when it is answered, when it times out or when its run ends;
+a merge goes when it is sent or dismissed on the parent. Runs that ended more
+than 14 days ago are not listed, nor are sessions whose last uncommitted edit is
+older than that. The first time the app starts with the inbox, it dismisses the
+failed, denied and finished runs that are already there, once.
+
+**notify me** (in the inbox, setting `inbox_notify`, off by default) sends a
+browser notification for a new approval and for a failed, denied or finished run,
+but only while the window is hidden or does not have the focus. Merges and
+uncommitted edits never notify, nor does anything already in the inbox when the
+page loads. The page must stay open, and the browser must support Web
+Notifications and be allowed to show them. A second approval in a session where
+one is already waiting does not notify again. Details:
+`docs/features/attention-inbox.md`, `docs/features/review-fixes.md`.
+
 ## Outcome labels
 
 **Label ▾** (thread panel header, every card in the tree) marks a session
@@ -334,29 +389,87 @@ keeps tailing the transcript, so replies from the terminal show up too.
 Each run is recorded (command, model, preset, exit status, cost reported by
 Claude Code, output, and which transcript lines it produced); only one run per
 session at a time, a second request is refused until the first finishes.
-Headless runs cannot show a permission prompt, so by default anything your
-settings do not already allow is denied (shell commands with variables are a
-common casualty). The **Perms** picker next to the model picker pre-approves
-tools for that reply:
+
+A headless run cannot show a permission prompt, so the app shows it instead:
+while the run waits, each tool call that needs approval appears above the
+composer, in the thread panel and on the tree card with **Allow / Deny /
+Always** and the time left, and the session is tagged "needs approval" in the
+sidebar. For a shell command (Bash) the box shows the whole command and scrolls
+when it is long. For other tools it shows one line, with the full input behind
+"full input". The buttons do nothing for the first half second, and for half a
+second after you answer any request, so a double click cannot answer the next one.
+
+**Always** allows the call and writes a rule, so that later calls like it do not
+ask. "For this thread" covers this session only, not its forks. "For this
+project" covers every session run in exactly the same directory, and asks you to
+confirm first. What a rule covers:
+
+- **Bash with a prefix**: the command is the prefix, or starts with it and a
+  space. Spaces and line breaks at both ends of the command are ignored. A
+  command containing `;` `&` `|` `` ` `` `$` `(` `)` `<` `>` or a line break
+  inside it never matches. The app suggests the first two words, or the only
+  word of a one-word command. It suggests nothing when the command contains one
+  of those characters or any line break, when more than one space separates the
+  first two words, when the second word is an option (`rm -rf`), when it starts
+  by setting a variable (`FOO=1 make`), or when the program is on a fixed list
+  of those that run other programs or code (shells, `python`, `node`, `sudo`,
+  `npx`, `docker`, `find` and similar). `make` and `npm` are not on that list,
+  so read the prefix before you accept it. You can type a prefix yourself; one
+  that does not match the command at hand is refused.
+- **Bash with "any command"**: every shell command, with no limit on what it
+  touches.
+- **Tools that name a file** (Edit, Write, NotebookEdit and others): every call
+  on a file inside the directory the run was started in, with `..` and symlinks
+  followed. A file outside it asks again each time: "Always" there allows only
+  that one call, and its rule covers files inside the directory.
+- **Any other tool**: every call. That includes search tools such as Grep, which
+  are not limited to the run's directory.
+
+The rules that apply to a session are listed near its prompt box (on a tree card,
+after **Send**), each with an × to remove it.
+
+A call nobody answers is denied after 5 minutes (setting `permission_timeout_s`,
+1 to 3600 seconds), the run goes on without it, and the app says so once the run
+has ended. So a run you leave alone can wait that long on every call that needs
+approval, and its thread takes no other prompt until it ends. A new timeout
+applies to later requests, not to one already waiting. With the setting
+`permission_prompts` set to `false`, runs started from then on do not ask: calls
+that need approval are denied.
+
+**Settings** in the sidebar header has both settings and the list of all rules,
+where each can be removed. Details: `docs/features/permission-approval.md`,
+`docs/features/review-fixes.md`.
+
+The **Perms** picker next to the model picker pre-approves tools for that
+reply, so fewer calls have to ask:
 
 | Preset | What it passes | Use when |
 |---|---|---|
-| your settings | nothing | read-only questions |
+| your settings | nothing more | you want to be asked about everything your settings do not allow |
 | auto | `--permission-mode auto` | the same classifier-based approval as interactive auto mode |
-| accept file edits | `--permission-mode acceptEdits` | edits are fine, shell still needs allow rules |
+| accept file edits | `--permission-mode acceptEdits` | edits are fine, shell commands still ask |
 | shell + edits + web | `acceptEdits` plus `--allowedTools Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch` | you want the thread to actually do work |
-| bypass all | `--dangerously-skip-permissions` | throwaway or sandboxed directories only |
+| bypass all | `--dangerously-skip-permissions` | throwaway or sandboxed directories only; never asks |
+
+While approval prompts are on, every preset except **bypass all** also passes
+`--mcp-config` and `--permission-prompt-tool`, which send the approval requests to
+the app.
 
 The choice is remembered per thread and as your default (both in the database). A more permanent fix
 is an allow list in the project's `.claude/settings.json` (for example
 `Bash(*)`), which applies to every run in that directory.
 
-When a reply ran into denials ("requires approval", "was blocked. For security, …", "you haven't
-granted it yet"), the app says so under the composer, in the thread panel and on the tree card
-once the run has ended, with the first denied call, so you can pick a wider preset for the next
-message. Every run on an existing session also passes `--add-dir` for the directories the
-session already worked in (the cwd of its history and `cd` targets of its shell commands), so a
-headless resume can keep reading and running there without the approval prompt it cannot show.
+When Claude Code denied calls without asking the app ("requires approval", "was
+blocked. For security, …", "you haven't granted it yet"), the app says so once
+the run has ended, with the text of the first refusal, so you can pick a wider
+preset for the next message. The note shows under the main composer and in the
+thread panel. On a tree card it shows only when you expand the card or sent the
+message from it. When the run failed, the error shows instead. The line about
+calls that timed out or that you denied shows in all three places, on a tree
+card without expanding it. Every run on an existing session also passes
+`--add-dir` for the directories the session already worked in (the cwd of its
+history and `cd` targets of its shell commands), so a headless resume can keep
+reading and running there without asking.
 
 ## Nested threads (forking a fork)
 

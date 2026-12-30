@@ -202,6 +202,43 @@
   .merge-strip .mchip .k { color: var(--magenta); white-space: nowrap; }
   .merge-strip .mchip button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
   .merge-strip .mchip button:hover { color: #ff3b5c; }
+  /* permission approval (docs/features/permission-approval.md): the box per waiting tool call, the tag, a session's rules */
+  .perm-tag { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; color: #000; background: var(--amber); padding: 0 5px; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; cursor: help; white-space: nowrap; }
+  .tcard .tc-flag.ask { background: var(--amber); }
+  .perms { display: flex; flex-direction: column; gap: 6px; max-width: 900px; width: 100%; margin: 0 auto; max-height: 45vh; overflow-y: auto; }
+  .perms:empty, .perm-rules:empty { display: none; }
+  .tcard .perms { margin-top: 7px; max-height: none; }
+  .perm-box { flex: none; border: 1px solid var(--amber); background: rgba(255,176,0,.06); padding: 7px 10px; clip-path: var(--cut); font: 12px "Share Tech Mono", monospace; }
+  .perm-box .ph { display: flex; gap: 8px; align-items: baseline; }
+  .perm-box .ph b { color: var(--amber); font-weight: 400; }
+  .perm-box .ph .s { flex: 1; min-width: 0; color: var(--text); word-break: break-word; }
+  .perm-box .ph .left { color: var(--muted); white-space: nowrap; }
+  .perm-box details summary { color: var(--muted); cursor: pointer; font-size: 11px; margin: 3px 0; }
+  .perm-box pre { margin: 0 0 4px; padding: 6px 8px; max-height: 180px; overflow: auto; background: #03040a; border: 1px solid var(--border); color: #9fe8ff; white-space: pre-wrap; word-break: break-word; font-size: 11.5px; }
+  .perm-box pre.others { color: var(--muted); }
+  .perm-box .pa { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+  .perm-box .pa[hidden] { display: none; }
+  .perm-box .confirm .q { flex: 1 1 100%; color: var(--text); word-break: break-word; }
+  .perm-box .confirm .q b { color: var(--amber); font-weight: 400; }
+  .perm-box button { background: none; border: 1px solid var(--border); color: var(--cyan); font: 11px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 8px; cursor: pointer; white-space: nowrap; clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+  .perm-box button:hover:not(:disabled) { border-color: currentColor; background: rgba(0,240,255,.08); }
+  .perm-box button:disabled { opacity: .4; cursor: default; }
+  .perm-box button[data-p=allow] { color: var(--acid); }
+  .perm-box button[data-p=deny] { color: #ff3b5c; }
+  .perm-box input[type=text] { flex: 1 1 140px; width: auto; min-width: 100px; padding: 2px 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 11px "Share Tech Mono", monospace; outline: none; }
+  .perm-box input[type=text]:focus { border-color: var(--amber); }
+  .perm-box input[type=text]:disabled { opacity: .4; }
+  .perm-box label { display: inline-flex; gap: 4px; align-items: center; margin: 0; color: var(--text); font-size: 11px; letter-spacing: 0; text-transform: none; cursor: pointer; }
+  .perm-box label input { margin: 0; accent-color: var(--amber); }
+  .perm-box .perr { color: #ff3b5c; }
+  .perm-box .perr:empty { display: none; }
+  .perm-rules { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 900px; width: 100%; margin: 0 auto; font: 11px "Share Tech Mono", monospace; color: var(--muted); }
+  .perm-rules .prule { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--border); color: var(--text); padding: 1px 4px 1px 8px; max-width: 340px; clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+  .perm-rules .prule .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .perm-rules .prule .k { color: var(--amber); white-space: nowrap; }
+  .perm-rules .prule button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+  .perm-rules .prule button:hover { color: #ff3b5c; }
+  .tcard .tc-perm { color: #ffb347; font: 11px "Share Tech Mono", monospace; margin-top: 4px; }
   /* outcome labels (docs/features/outcome-labels.md): tags, dimming, the Label control, the hide-dead-ends toggle */
   .outcome-tag { font: 10px "Share Tech Mono", monospace; letter-spacing: .12em; text-transform: uppercase; background: transparent; padding: 0 5px; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); flex: none; cursor: help; white-space: nowrap; }
   .outcome-tag.adopted { color: var(--acid); box-shadow: inset 0 0 0 1px var(--acid); }
@@ -230,7 +267,7 @@
   .fork header { position: relative; }
   .fork header .label-ctl { margin-right: 8px; }
   .fork header .label-ctl .lmenu { position: absolute; top: 100%; right: 16px; left: 16px; justify-content: flex-end; z-index: 5; flex-wrap: nowrap; background: var(--panel2); border: 1px solid var(--border); padding: 6px 8px; }
-  .item .sub .outcome-tag { align-self: center; }
+  .item .sub .outcome-tag, .item .sub .perm-tag { align-self: center; }
   .fork header .label-ctl button { font-size: 11px; color: var(--acid); }
   .fork header .label-ctl button[data-l=dead_end] { color: var(--muted); }
   .fork header .label-ctl button[data-l=open] { color: var(--cyan); }
@@ -238,7 +275,50 @@
   .dead-toggle { background: none; border: 1px solid var(--border); color: var(--muted); font: 10px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 7px; cursor: pointer; white-space: nowrap; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); flex: none; }
   .dead-toggle:hover { border-color: var(--muted); color: var(--text); }
   .dead-toggle.on { border-color: var(--acid); color: var(--acid); background: rgba(198,255,0,.08); }
-  .sidebar .side-tools { display: flex; justify-content: flex-end; margin-top: 6px; }
+  .sidebar .side-tools { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; }
+  /* attention inbox (docs/features/attention-inbox.md): the control with the count, the panel in place of the session list */
+  .inbox-btn { background: none; border: 1px solid var(--border); color: var(--cyan); font: 10px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 7px; cursor: pointer; white-space: nowrap; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); flex: none; }
+  .inbox-btn:hover, .inbox-btn.on { border-color: var(--cyan); background: rgba(0,240,255,.1); }
+  .inbox-btn b { color: #000; background: var(--amber); padding: 0 5px; margin-left: 5px; letter-spacing: 0; }
+  .inbox-btn b[hidden] { display: none; }
+  .inbox { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .inbox[hidden], .sidebar.inboxing .nav, .sidebar.inboxing .list { display: none !important; }
+  .inbox-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border); font: 11px "Share Tech Mono", monospace; color: var(--muted); }
+  .inbox-bar label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  .inbox-bar input[type=checkbox] { width: auto; margin: 0; padding: 0; clip-path: none; accent-color: var(--cyan); }
+  .inbox-bar button { background: none; border: 1px solid var(--border); color: var(--muted); font: 10px "Share Tech Mono", monospace; letter-spacing: .1em; text-transform: uppercase; padding: 2px 7px; cursor: pointer; }
+  .inbox-bar button:hover:not(:disabled) { color: var(--text); border-color: var(--muted); }
+  .inbox-bar button:disabled { opacity: .4; cursor: default; }
+  .inbox-items { overflow-y: auto; flex: 1; }
+  .inbox-items .ig { padding: 9px 14px 3px; font: 10px "Share Tech Mono", monospace; letter-spacing: .18em; text-transform: uppercase; color: var(--cyan); }
+  .inbox-items .ig.approval, .inbox-items .ig.denied { color: var(--amber); }
+  .inbox-items .ig.failed { color: #ff3b5c; }
+  .inbox-items .ig.merge { color: var(--magenta); }
+  .inbox-items .ig.finished { color: var(--acid); }
+  .inbox-items .item { padding: 7px 34px 7px 14px; }
+  .inbox-items .det { font-size: 12.5px; opacity: .85; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+  .inbox-items .files { font: 11px "Share Tech Mono", monospace; color: var(--muted); }
+  .inbox-items .files div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .inbox-items .x { position: absolute; right: 10px; top: 6px; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px; }
+  .inbox-items .x:hover { color: #ff3b5c; }
+  .inbox-items .none { padding: 18px 14px; color: var(--muted); font: 12px "Share Tech Mono", monospace; }
+  /* settings panel (docs/features/review-fixes.md, 8): opens in place of the session list, like the inbox */
+  .settings { flex: 1; min-height: 0; overflow-y: auto; font: 12px "Share Tech Mono", monospace; }
+  .settings[hidden], .sidebar.setting .nav, .sidebar.setting .list { display: none !important; }
+  .settings .sec { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .settings label { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+  .settings .hint { color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .settings input[type=checkbox] { width: auto; margin: 0; padding: 0; clip-path: none; accent-color: var(--cyan); }
+  .settings input[type=number] { width: 80px; padding: 3px 6px; font-size: 12px; clip-path: none; }
+  .settings input:disabled { opacity: .5; }
+  .settings .serr { color: #ff3b5c; margin-top: 4px; }
+  .settings .sh { padding: 9px 14px 3px; font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--cyan); }
+  .settings .rrow { position: relative; padding: 7px 34px 7px 14px; border-bottom: 1px solid var(--border); word-break: break-word; }
+  .settings .rrow b { color: var(--amber); font-weight: 400; }
+  .settings .rrow .where { color: var(--muted); font-size: 11px; }
+  .settings .rrow button { position: absolute; right: 10px; top: 6px; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 4px; }
+  .settings .rrow button:hover { color: #ff3b5c; }
+  .settings .none { padding: 9px 14px; color: var(--muted); }
   .msg.summary { border-style: dashed; opacity: .85; }
   .msg.summary .role span:first-child { color: var(--acid); }
   .row { display: flex; gap: 8px; align-items: center; }
@@ -370,8 +450,8 @@
   .tcard .tc-head { display: flex; align-items: center; gap: 6px; font: 10px "Share Tech Mono", monospace; letter-spacing: .15em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
   .tcard .tc-kind { color: var(--cyan); }
   .tcard.root .tc-kind { color: var(--magenta); }
-  .tcard .tc-flags { margin-left: auto; display: flex; gap: 6px; }
-  .tcard .tc-flag { padding: 0 5px; color: #000; font-weight: 700; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); }
+  .tcard .tc-flags { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 6px; }
+  .tcard .tc-flag { white-space: nowrap; padding: 0 5px; color: #000; font-weight: 700; clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); }
   .tcard .tc-flag.cur { background: var(--acid); }
   .tcard .tc-flag.main { background: transparent; color: var(--acid); box-shadow: inset 0 0 0 1px var(--acid); }
   .tcard.mainsession { border-color: rgba(198,255,0,.6); border-style: dashed; }
@@ -425,10 +505,22 @@
     <header>
       <h1>Sessions <button class="btn" id="newBtn" title="Start a new session">+ New</button></h1>
       <input id="search" placeholder="Filter by title or project…" autocomplete="off">
-      <div class="side-tools"><button class="dead-toggle" id="sideHideDead" title="Hide sessions labelled dead end (and their threads) in the list and the tree; search still finds them">Hide dead ends</button></div>
+      <div class="side-tools"><button class="inbox-btn" id="inboxBtn" data-testid="inbox-button" aria-expanded="false" title="What needs you, across all sessions">Inbox<b id="inboxCount" data-testid="inbox-count" hidden></b></button><button class="inbox-btn" id="settingsBtn" data-testid="settings-open" aria-expanded="false" title="Permission settings and all “Always” rules">Settings</button><button class="dead-toggle" id="sideHideDead" title="Hide sessions labelled dead end (and their threads) in the list and the tree; search still finds them">Hide dead ends</button></div>
     </header>
     <div class="nav" id="nav"><button id="navBack" title="Back to the parent level">◂ BACK</button><div class="crumbs" id="navCrumbs"></div><span class="lvl" id="navLevel">roots</span></div>
     <div class="list" id="list"></div>
+    <div class="inbox" id="inbox" data-testid="inbox-panel" hidden>
+      <div class="inbox-bar"><label title="A system notification when an approval, a failed, denied or finished run comes in while this window is not focused"><input type="checkbox" id="inboxNotify" data-testid="inbox-notify-toggle">notify me</label><button id="inboxClear" title="Dismiss everything except approvals and merges, which end by themselves">Dismiss all</button></div>
+      <div class="inbox-items" id="inboxItems"></div>
+    </div>
+    <div class="settings" id="settings" data-testid="settings-panel" hidden>
+      <div class="sec"><label title="Off: a run does not ask; calls its preset does not allow are refused"><input type="checkbox" id="permPrompts" data-testid="perm-prompts-toggle">ask me about tool calls that need approval</label></div>
+      <div class="sec"><label>wait for an answer <input type="number" id="permTimeout" data-testid="perm-timeout-input" min="1" max="3600" step="1"> seconds</label>
+        <div class="serr" id="permTimeoutErr" data-testid="perm-timeout-error" hidden>Not saved: enter a whole number from 1 to 3600.</div>
+        <div class="hint">A run waits this long on an unanswered request, and the thread takes no other prompt meanwhile.</div></div>
+      <div class="sh">always allowed, all rules</div>
+      <div id="allRules"></div>
+    </div>
   </aside>
 
   <section class="main">
@@ -444,13 +536,14 @@
       <div class="empty">Sessions are listed newest first. Open one, highlight any passage, then fork a new Claude session from that point. Or press + New to start from scratch.</div>
     </div>
     <div class="composer" id="composer">
+      <div class="perms" id="continueAsks"></div>
       <div class="merge-strip" id="continueMerges" hidden></div>
       <textarea id="continueText" placeholder="Continue this conversation… (⌘⏎) Paste or drop images."></textarea>
       <div class="attach" id="continueTextAttach"></div>
       <div class="row">
         <button class="btn primary" id="continueBtn">Send</button>
         <select id="continuePerm" class="permPick" title="Permissions for this reply">
-          <option value="">your settings (can't ask; denies the rest)</option>
+          <option value="">your settings (asks here for the rest)</option>
           <option value="auto">auto (classifier approves)</option>
           <option value="edits">accept file edits</option>
           <option value="tools">shell + edits + web</option>
@@ -470,6 +563,7 @@
         </select>
         <span class="status" id="continueStatus"></span>
       </div>
+      <div class="perm-rules" id="continueRules"></div>
     </div>
   </section>
 
@@ -515,7 +609,7 @@
       <div class="row">
         <label style="margin:0">Perms</label>
         <select id="perm" class="permPick" style="flex:1">
-          <option value="">Permissions: your settings (can't ask; denies the rest)</option>
+          <option value="">Permissions: your settings (asks here for the rest)</option>
           <option value="auto">Permissions: auto (classifier approves)</option>
           <option value="edits">Permissions: accept file edits</option>
           <option value="tools">Permissions: shell + edits + web</option>
@@ -563,7 +657,7 @@
       <div class="row">
         <label style="margin:0">Perms</label>
         <select id="rootPerm" class="permPick" style="flex:1">
-          <option value="">Permissions: your settings (can't ask; denies the rest)</option>
+          <option value="">Permissions: your settings (asks here for the rest)</option>
           <option value="auto">Permissions: auto (classifier approves)</option>
           <option value="edits">Permissions: accept file edits</option>
           <option value="tools">Permissions: shell + edits + web</option>
@@ -600,13 +694,14 @@
       <div class="result err" id="threadErr" style="display:none"></div>
     </div>
     <div class="footer" id="threadFooter" style="display:none">
+      <div class="perms" id="followupAsks"></div>
       <div class="merge-strip" id="followupMerges" hidden></div>
       <textarea id="followup" placeholder="Follow up in this thread… (⌘⏎) Paste or drop images."></textarea>
       <div class="attach" id="followupAttach"></div>
       <div class="row">
         <button class="btn primary" id="sendFollowup">Send</button>
         <select id="threadPerm" class="permPick" title="Permissions for this reply">
-          <option value="">your settings (can't ask; denies the rest)</option>
+          <option value="">your settings (asks here for the rest)</option>
           <option value="auto">auto (classifier approves)</option>
           <option value="edits">accept file edits</option>
           <option value="tools">shell + edits + web</option>
@@ -627,6 +722,7 @@
         <span style="flex:1"></span>
         <button class="linkish" id="openWarp">Open thread in Warp ↗</button>
       </div>
+      <div class="perm-rules" id="followupRules"></div>
     </div>
   </aside>
   <section class="treeview" id="treeView" aria-label="Conversation tree">
@@ -662,7 +758,7 @@ const state = { sessions: [], current: null, data: null, cut: null, selection: '
 
 // ------------------------------------------------------------ sessions list
 async function loadSessions() {
-  const r = await fetch('/api/sessions'); state.sessions = await r.json(); renderList();
+  const r = await fetch('/api/sessions'); state.sessions = await r.json(); renderList(); renderAllRules();
   const cur = state.current && state.sessions.find(x => x.id === state.current.id);
   if (cur) mergeStrip('#continueMerges', cur.id, cur.merges && cur.merges.pending);
 }
@@ -673,9 +769,11 @@ const effOf = s => s.effective_last_interacted_at ?? -Infinity;
 const byEffective = (a, b) => (effOf(b) - effOf(a)) || ((b.mtime || 0) - (a.mtime || 0));
 // Opening a session (main screen) or a thread records a view for the record; views do not affect the order.
 async function recordView(id, kind) {
+  delete inbox.unseen[kind];
   try {
     await fetch('/api/view', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id, kind }) });
   } catch (e) {}
+  loadInbox();
 }
 function fmtFull(t) { return t == null ? 'unknown' : new Date(t * 1000).toLocaleString([], {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'}); }
 function fmtTime(t) {
@@ -749,13 +847,13 @@ function renderList() {
     d.className = 'item' + (state.current && state.current.id === s.id ? ' active' : '') + (state.thread === s.id ? ' viewing' : '') + (s.outcome === 'dead_end' ? ' dead' : '');
     const badge = q && !isRoot(s) ? '<span class="badge">fork</span> ' : '';
     const own = s.last_interacted_at, eff = s.effective_last_interacted_at;
-    d.dataset.id = s.id;
+    d.dataset.id = s.id; d.dataset.testid = 'session-row'; d.dataset.session = s.id;
     d.dataset.lastInteractedAt = own ?? '';
     d.dataset.effectiveLastInteractedAt = eff ?? '';
     d.title = `last interacted: ${fmtFull(own)}\neffective (incl. threads): ${fmtFull(eff)}`;
     const when = eff ?? own ?? s.mtime;
     d.innerHTML = `<div class="title">${badge}${esc(q ? s.title : cleanTitle(s))}</div>
-      <div class="sub"><span>${esc(s.provider)}</span><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${hd && dead ? `<span class="dead-n" title="threads labelled dead end, hidden">(${dead} dead)</span>` : ''}${outcomeTag(s, () => sideDeadAncestor(s.id))}${leanTag(s.fork && s.fork.lean)}${mergeTags(s.merges)}${ctxGauge(s.usage)}</div>`;
+      <div class="sub"><span>${esc(s.provider)}</span><span class="when">${fmtTime(when)}${eff != null && own != null && eff > own && fmtTime(own) !== fmtTime(when) ? ` <span class="own">(own ${fmtTime(own)})</span>` : ''}</span><span class="proj" title="${esc(s.project)}">${esc(s.project.replace(/^~\/Desktop\//, ''))}</span>${kids ? `<span class="cnt">${kids} thread${kids === 1 ? '' : 's'} ›</span>` : (s.messageCount ? `<span>${s.messageCount} msgs</span>` : '')}${hd && dead ? `<span class="dead-n" title="threads labelled dead end, hidden">(${dead} dead)</span>` : ''}${outcomeTag(s, () => sideDeadAncestor(s.id))}${leanTag(s.fork && s.fork.lean)}${permTag(s.permissions)}${mergeTags(s.merges)}${ctxGauge(s.usage)}</div>`;
     d.onclick = () => { navTo(s); if (q) { $('#search').value = ''; } openSession(s); };
     el.appendChild(d);
   });
@@ -766,7 +864,7 @@ $('#navBack').onclick = () => {
   state.navParent = up;
   if (up) openSession(byId()[up]); else renderList();
 };
-$('#search').oninput = renderList;
+$('#search').oninput = () => { showInbox(false); showSettings(false); renderList(); };
 
 // ------------------------------------------------------------ transcript
 async function openSession(s) {
@@ -776,7 +874,7 @@ async function openSession(s) {
   $('#title').textContent = s.title; $('#meta').textContent = 'loading…'; $('#usage').innerHTML = ''; $('#treeBtn').classList.add('show');
   const r = await fetch('/api/session?' + sessionQuery(s));
   const data = await r.json();
-  if (data.error) { $('#transcript').innerHTML = `<div class="empty err">${esc(data.error)}</div>`; return; }
+  if (data.error && !data.messages) { $('#transcript').innerHTML = `<div class="empty err">${esc(data.error)}</div>`; return; }
   if (state.mainPoll) { clearInterval(state.mainPoll); state.mainPoll = null; }
   state.data = data;
   renderTranscript(data);
@@ -785,7 +883,8 @@ async function openSession(s) {
   updateJump();
   setSelect($('#continueModel'), (s.fork && s.fork.model) || $('#model').value);
   $('#continuePerm').value = (s.fork && s.fork.perm) || $('#perm').value;
-  setComposer(data);
+  $('#continueAsks').innerHTML = '';
+  setComposer(data); showRules($('#continueRules'), s.id);
   mergeStrip('#continueMerges', s.id, null, true);
 }
 
@@ -842,7 +941,7 @@ function mainTyping(on) {
 }
 function deniedText(d) {
   const n = d.deniedCount;
-  return `⚠ ${n} tool call${n === 1 ? '' : 's'} denied for permissions in the last run. A headless run cannot ask you to approve: `
+  return `⚠ ${n} tool call${n === 1 ? '' : 's'} denied without asking in the last run: `
        + `for the next message pick a wider permission preset (auto, or shell + edits), or allow the tool in the project's settings.`
        + (d.deniedSample ? `\n↳ ${d.deniedSample}` : '');
 }
@@ -1119,14 +1218,15 @@ $('#rootGo').onclick = async () => {
 function setComposer(data) {
   const c = $('#composer'); c.classList.toggle('show', sessionCan(data.id, 'headless'));
   const st = $('#continueStatus');
-  const warn = !data.running && !data.error && data.deniedCount ? deniedText(data) : '';
+  const warn = afterRunText(data);
   st.className = 'status' + (data.error ? ' err' : data.running ? ' work' : warn ? ' warn' : '');
-  st.textContent = data.error ? data.error : data.running ? 'Claude is working' : warn;
+  st.textContent = data.error ? [data.error, warn].filter(Boolean).join('\n') : data.running ? 'Claude is working' : warn;
   $('#continueBtn').disabled = !!data.running;
   mainTyping(!!data.running);
   if (!data.running && state.mainPending && Date.now() - state.mainPending.sentAt > 5000) {  // the run ended without the line
     state.mainPending = null; $('#transcript').querySelectorAll('.msg.pending').forEach(e => e.remove());
   }
+  if (data.permissions && state.current) showAsks($('#continueAsks'), state.current.id, data.permissions.pending);
   if (data.running && !state.mainPoll) state.mainPoll = setInterval(refreshCurrent, 2000);
   if (!data.running && state.mainPoll) { clearInterval(state.mainPoll); state.mainPoll = null; }
 }
@@ -1141,7 +1241,8 @@ async function refreshCurrent() {
     renderTranscript(data);
     if (atBottom) t.scrollTop = t.scrollHeight;
   }
-  if (state.data && state.data.running && !data.running) loadSessions();
+  if (state.data && state.data.id === data.id && state.data.running && !data.running) seenOnEnd(data.id, 'main');
+  if (state.data && (state.data.running && !data.running || asksOf(state.data) !== asksOf(data))) loadSessions();
   state.data = data; setComposer(data);
 }
 async function sendContinue() {
@@ -1154,6 +1255,7 @@ async function sendContinue() {
   if (out.error) { setComposer({ running: false, error: out.error }); return; }
   $('#continueText').value = '';
   state.mainPending = { text: q, images: images.length, sentAt: Date.now() };
+  if (state.data) state.data.running = true;   // a run that ends before the first poll is still seen ending
   setComposer({ running: true }); appendPendingMain(state.data || {});
   const t = $('#transcript'); t.scrollTop = t.scrollHeight;
   setTimeout(refreshCurrent, 500); loadSessions(); mergeStrip('#continueMerges', state.current.id, null, true);
@@ -1342,6 +1444,257 @@ async function mergeStrip(sel, sid, count, force) {
   });
   el.hidden = false;
 }
+// ------------------------------------------------------------ permission approval (docs/features/permission-approval.md)
+const asksOf = o => (o && o.permissions && o.permissions.pending) || 0;
+const permTag = p => p && p.pending ? `<span class="perm-tag" title="${p.pending} tool call${p.pending === 1 ? '' : 's'} waiting for your answer">needs approval</span>` : '';
+function permLines(p) {
+  if (!p) return '';
+  return [p.timed_out > 0 ? `${p.timed_out} tool call${p.timed_out === 1 ? '' : 's'} timed out waiting for approval` : '',
+          p.denied > 0 ? `${p.denied} denied by you` : ''].filter(Boolean).join('\n');
+}
+function afterRunText(d) {
+  return d.running ? '' : [!d.error && d.deniedCount ? deniedText(d) : '', permLines(d.permissions)].filter(Boolean).join('\n');
+}
+function timeLeft(exp) { const s = Math.max(0, Math.round(exp - Date.now() / 1000)); return s >= 60 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s left` : `${s}s left`; }
+// One box per waiting tool call in el. Called on every poll; a box that stays is kept as it is (an open menu, an edited prefix).
+async function showAsks(el, sid, count, resized) {
+  el.dataset.sid = sid;
+  const had = el.children.length;
+  if (!count && !had) return;
+  let pending = [];
+  if (count) {
+    try { pending = (await (await fetch('/api/permissions?session=' + encodeURIComponent(sid))).json()).pending; } catch (e) { return; }
+    if (!pending || el.dataset.sid !== sid) return;   // an error reply keeps the boxes
+  }
+  const ids = pending.map(p => String(p.request_id));
+  [...el.children].forEach(b => { if (!ids.includes(b.dataset.id)) b.remove(); });
+  pending.forEach(p => {
+    let b = el.querySelector(`.perm-box[data-id="${p.request_id}"]`);
+    if (!b) { b = askBox(p, resized); el.appendChild(b); }
+    b.querySelector('.left').textContent = timeLeft(p.expires_at);
+  });
+  if (resized && el.children.length !== had) resized();
+}
+// Click guard: an answered box leaves and the next one moves under the cursor, so a double click must not answer that one too.
+const ASK_GUARD_MS = 500;
+let askHolds = 0;   // answers sent in the last ASK_GUARD_MS
+function holdAsks() {
+  const sync = () => document.querySelectorAll('.perm-box').forEach(b => b.syncButtons());
+  askHolds++; sync();
+  setTimeout(() => { askHolds--; sync(); }, ASK_GUARD_MS);
+}
+function askBox(p, resized) {
+  const b = document.createElement('div'); b.className = 'perm-box'; b.dataset.id = b.dataset.request = p.request_id; b.dataset.testid = 'perm-box';
+  const bash = p.tool_name === 'Bash', { command, ...others } = p.input, whole = bash && typeof command === 'string';
+  b.innerHTML = `<div class="ph"><b>${esc(p.tool_name)}</b><span class="s"${whole ? '' : ' data-testid="perm-command"'}>${whole ? '' : esc(p.summary)}</span><span class="left"></span></div>
+    ${whole ? `<pre data-testid="perm-command"></pre>${Object.keys(others).length ? `<pre class="others">${esc(JSON.stringify(others, null, 2))}</pre>` : ''}`
+      : `<details><summary>full input</summary><pre>${esc(JSON.stringify(p.input, null, 2))}</pre></details>`}
+    <div class="pa choices"><button data-p="allow" data-testid="perm-allow">Allow</button><button data-p="deny" data-testid="perm-deny">Deny</button><button data-p="menu" data-testid="perm-always" title="Allow, and stop asking for calls like this one">Always ▾</button></div>
+    <div class="pa menu" hidden>${bash ? '<input type="text" class="prefix" data-testid="perm-prefix" placeholder="command prefix" title="Commands that are this or start with it are allowed; never one with ; & | ` $ ( ) < > or a line break"><label><input type="checkbox" class="any" data-testid="perm-always-any">any command</label>' : ''}
+      <button data-p="session" data-testid="perm-always-session">for this thread</button><button data-p="project" data-testid="perm-always-project">for this project</button></div>
+    <div class="pa confirm" data-testid="perm-confirm" hidden><span class="q"></span><button data-p="yes" data-testid="perm-confirm-yes">Yes, always allow</button><button data-p="no" data-testid="perm-confirm-no">No</button></div>
+    <div class="perr"></div>`;
+  if (whole) b.querySelector('pre').textContent = command;   // not through innerHTML: the parser drops a leading line break and rewrites \r
+  const prefix = b.querySelector('.prefix'), any = b.querySelector('.any'), menu = b.querySelector('.menu');
+  const choices = b.querySelector('.choices'), confirm = b.querySelector('.confirm'), perr = b.querySelector('.perr');
+  const confirming = on => { choices.hidden = menu.hidden = on; confirm.hidden = !on; perr.textContent = ''; if (resized) resized(); };
+  let fresh = true, sending = false;
+  b.syncButtons = () => {
+    const held = fresh || sending || askHolds > 0;
+    b.querySelectorAll('button').forEach(x => x.disabled = held);
+    if (!bash) return;
+    any.disabled = held; prefix.disabled = any.checked;
+    menu.querySelectorAll('button').forEach(x => x.disabled = held || !any.checked && !prefix.value.trim());
+  };
+  if (bash) { prefix.value = p.suggested_prefix || ''; prefix.oninput = any.onchange = b.syncButtons; }
+  b.syncButtons(); setTimeout(() => { fresh = false; b.syncButtons(); }, ASK_GUARD_MS);
+  if (resized && !whole) b.querySelector('details').addEventListener('toggle', resized);
+  b.querySelectorAll('button').forEach(btn => btn.onclick = async e => {
+    e.stopPropagation();
+    const a = btn.dataset.p;
+    if (a === 'menu') { menu.hidden = !menu.hidden; if (resized) resized(); return; }
+    if (a === 'no') { confirming(false); return; }
+    const body = { request_id: p.request_id, decision: a };
+    if (a === 'session' || a === 'project' || a === 'yes') { body.decision = 'always'; body.scope = a === 'session' ? a : 'project'; if (bash && !any.checked) body.prefix = prefix.value.trim(); }
+    if (a === 'project') {
+      confirm.querySelector('.q').innerHTML = `Always allow <b>${esc(p.tool_name)}</b>: ${body.prefix ? `commands starting with <b>${esc(body.prefix)}</b>` : 'every call'}, in every session run in <b>${esc(p.cwd || '')}</b>?`;
+      confirming(true); return;
+    }
+    sending = true; holdAsks();
+    const { status, out } = await postJSON('/api/permission/answer', body);
+    if (out.error && status !== 409) { perr.textContent = '✗ ' + out.error; sending = false; b.syncButtons(); if (resized) resized(); return; }
+    b.remove(); if (resized) resized();
+    if (out.rule) refreshRules();
+    if (tree.open) treePoll();
+    loadSessions();
+  });
+  return b;
+}
+// The "Always" rules that apply to a session, under the composer where its preset is chosen.
+async function showRules(el, sid, resized) {
+  el.dataset.sid = sid;
+  let rules;
+  try { rules = (await (await fetch('/api/permission/rules?session=' + encodeURIComponent(sid))).json()).rules || []; } catch (e) { return; }
+  if (el.dataset.sid !== sid) return;
+  el.innerHTML = rules.length ? '<span>always allowed:</span>' : '';
+  rules.forEach(r => {
+    const what = r.prefix ? `${r.tool_name}: ${r.prefix} …` : r.tool_name === 'Bash' ? 'Bash: any command' : r.tool_name;
+    const d = document.createElement('span'); d.className = 'prule'; d.title = r.scope === 'project' ? 'every session run in ' + r.directory : 'this thread only';
+    d.innerHTML = `<span class="t">${esc(what)}</span><span class="k">${r.scope === 'project' ? 'project' : 'thread'}</span><button title="Remove this rule: ask again">×</button>`;
+    d.querySelector('button').onclick = async e => { e.stopPropagation(); await postJSON('/api/permission/rule/delete', { rule_id: r.rule_id }); refreshRules(); };
+    el.appendChild(d);
+  });
+  if (resized) resized();
+}
+// A project rule shows under several composers at once.
+function refreshRules() { document.querySelectorAll('.perm-rules[data-sid]').forEach(el => showRules(el, el.dataset.sid, el.closest('.tcard') ? treeLayout : null)); if (!$('#settings').hidden) loadAllRules(); }
+// Runs of sessions that are not open have no poll of their own: keep their "needs approval" tag current.
+async function pollAsks() {
+  if (!state.sessions.some(s => s.running || asksOf(s))) return;
+  let pending;
+  try { pending = (await (await fetch('/api/permissions')).json()).pending; } catch (e) { return; }
+  if (!pending) return;
+  const n = {}; pending.forEach(p => n[p.session_id] = (n[p.session_id] || 0) + 1);
+  if (state.sessions.some(s => asksOf(s) !== (n[s.id] || 0))) loadSessions();
+}
+setInterval(pollAsks, 2000);
+// ------------------------------------------------------------ attention inbox (docs/features/attention-inbox.md)
+const inbox = { data: null, known: null, req: 0, shown: 0, unseen: {} };   // unseen: view kind -> the open session whose run ended while not attending
+const INBOX_KINDS = { approval: 'needs approval', failed: 'failed', denied: 'tool calls denied', merge: 'merges to send', finished: 'finished', unshipped: 'not committed' };
+const INBOX_NOTIFY = ['approval', 'failed', 'denied', 'finished'];
+const pageVisible = () => document.visibilityState === 'visible';
+const attending = () => pageVisible() && document.hasFocus();
+function ageText(t) { const m = Math.max(0, Math.floor((Date.now() / 1000 - t) / 60)); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd'; }
+// A run that ends while its session is on the screen and the user is attending has been seen.
+function seenOnEnd(id, kind) { if (attending() && !tree.open) recordView(id, kind); else inbox.unseen[kind] = id; }
+function seenOnReturn() {
+  if (!attending() || tree.open) return;
+  const { main, thread } = inbox.unseen;
+  if (main && state.current && state.current.id === main) recordView(main, 'main');
+  if (thread && state.thread === thread) recordView(thread, 'thread');
+}
+async function loadInbox() {
+  const req = ++inbox.req;
+  let data;
+  try { data = await (await fetch('/api/inbox')).json(); } catch (e) { return; }
+  if (req < inbox.shown || !data.items) return;   // a newer answer is already shown
+  inbox.shown = req; inbox.data = data;
+  $('#inboxCount').textContent = data.count; $('#inboxCount').hidden = !data.count;
+  notifyInbox(data.items);
+  renderInbox();
+}
+function renderInbox() {
+  const el = $('#inboxItems'), data = inbox.data; if ($('#inbox').hidden || !data) return;
+  $('#inboxClear').disabled = !data.items.some(i => i.dismissable);
+  let html = '', kind = null;
+  data.items.forEach((i, n) => {
+    if (i.kind !== kind) { kind = i.kind; html += `<div class="ig ${kind}">${INBOX_KINDS[kind]} · ${data.counts[kind]}</div>`; }
+    html += `<div class="item${state.current && state.current.id === i.session_id ? ' active' : ''}" data-n="${n}" data-testid="inbox-item" data-kind="${esc(i.kind)}" data-session="${esc(i.session_id)}"><div class="title">${esc(i.title)}</div>
+      ${i.detail ? `<div class="det">${esc(i.detail)}</div>` : ''}${i.files.length ? `<div class="files">${i.files.map(f => `<div title="${esc(f)}"><bdi>${esc(f)}</bdi></div>`).join('')}</div>` : ''}
+      <div class="sub"><span class="when" title="${esc(fmtFull(i.at))}">${ageText(i.at)}</span><span class="proj" title="${esc(i.project)}">${esc(i.project.replace(/^~\/Desktop\//, ''))}</span></div>
+      ${i.dismissable ? '<button class="x" title="Dismiss until something newer happens">×</button>' : ''}</div>`;
+  });
+  if (data.count > data.items.length) html += `<div class="none">${data.count - data.items.length} more not shown</div>`;
+  html = html || '<div class="none">Nothing needs you.</div>';
+  if (inbox.html === html) return;
+  inbox.html = html; el.innerHTML = html;
+  el.querySelectorAll('.item').forEach(d => {
+    const i = data.items[+d.dataset.n], x = d.querySelector('.x');
+    d.onclick = () => openInboxItem(i);
+    if (x) x.onclick = e => { e.stopPropagation(); x.disabled = true; dismissInbox({ session_id: i.session_id, kind: i.kind }); };
+  });
+}
+async function dismissInbox(body) { await postJSON('/api/inbox/dismiss', body); loadInbox(); }
+async function openInboxItem(i) {
+  let s = byId()[i.session_id];
+  if (!s) { await loadSessions(); s = byId()[i.session_id]; }
+  s = s || { id: i.session_id, title: i.title, path: null, fork: i.parent_id ? { source: i.parent_id } : null };
+  closeTree({ restore: false });
+  navTo(s);
+  await openSession(s);
+  if (state.current === s) jumpTo(false);   // again: the composer has taken its height by now
+}
+function notifyInbox(items) {
+  const key = i => [i.kind, i.session_id, i.at].join('|');
+  const fresh = inbox.known ? items.filter(i => INBOX_NOTIFY.includes(i.kind) && !inbox.known.has(key(i))) : [];
+  inbox.known = inbox.known || new Set(); items.forEach(i => inbox.known.add(key(i)));
+  if (!$('#inboxNotify').checked || attending() || !('Notification' in window) || Notification.permission !== 'granted') return;
+  fresh.forEach(i => {
+    try {
+      const n = new Notification(i.title, { body: i.detail });
+      n.onclick = () => { window.focus(); n.close(); openInboxItem(i); };
+    } catch (e) {}
+  });
+}
+function showInbox(on) {
+  $('#inbox').hidden = !on; $('.sidebar').classList.toggle('inboxing', on);
+  $('#inboxBtn').classList.toggle('on', on); $('#inboxBtn').setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (on) { showSettings(false); renderInbox(); loadInbox(); }
+}
+$('#inboxBtn').onclick = () => showInbox($('#inbox').hidden);
+$('#inboxClear').onclick = () => dismissInbox({ all: true });
+$('#inboxNotify').onchange = async () => {
+  const on = $('#inboxNotify').checked;
+  postDefaults({ inbox_notify: on });
+  if (on && 'Notification' in window && Notification.permission === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
+};
+// While hidden, only notifications need it.
+setInterval(() => { if (pageVisible() || $('#inboxNotify').checked) loadInbox(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (pageVisible()) loadInbox(); seenOnReturn(); });
+window.addEventListener('focus', seenOnReturn);
+// ------------------------------------------------------------ settings panel (docs/features/review-fixes.md, 8)
+const settings = { stored: {}, saving: Promise.resolve(), load: 0, rules: null, req: 0, html: '' };
+function showSettings(on) {
+  $('#settings').hidden = !on; $('.sidebar').classList.toggle('setting', on);
+  $('#settingsBtn').classList.toggle('on', on); $('#settingsBtn').setAttribute('aria-expanded', on ? 'true' : 'false');
+  if (on) { showInbox(false); settings.rules = null; renderAllRules(); loadSettings(); loadAllRules(); }
+}
+function fillSettings(s) {
+  settings.stored = s;
+  $('#permPrompts').checked = s.permission_prompts !== false; $('#permTimeout').value = s.permission_timeout_s ?? 300;   // an unset key is absent: the server's defaults
+  $('#permTimeoutErr').hidden = true;
+}
+async function loadSettings() {
+  const load = ++settings.load, inputs = [$('#permPrompts'), $('#permTimeout')];
+  fillSettings(settings.stored); inputs.forEach(i => i.disabled = true);
+  await settings.saving;
+  let s;
+  try { const r = await fetch('/api/settings'); s = r.ok && await r.json(); } catch (e) {}
+  if (!s || load !== settings.load) return;
+  fillSettings(s); inputs.forEach(i => i.disabled = false);
+}
+// One save at a time, so the last change wins; a failed one puts the stored values back.
+function saveSetting(o) {
+  settings.saving = settings.saving.then(() => postJSON('/api/settings', o)).then(({ out }) => !out.error, () => false)
+    .then(ok => { if (ok) Object.assign(settings.stored, o); else setTimeout(loadSettings); });
+}
+$('#settingsBtn').onclick = () => showSettings($('#settings').hidden);
+$('#permPrompts').onchange = () => saveSetting({ permission_prompts: $('#permPrompts').checked });
+$('#permTimeout').onchange = () => {
+  const v = $('#permTimeout').value, n = Number(v), ok = v !== '' && Number.isInteger(n) && n >= 1 && n <= 3600;
+  $('#permTimeoutErr').hidden = ok;
+  if (ok) saveSetting({ permission_timeout_s: n });
+};
+async function loadAllRules() {
+  const req = ++settings.req;
+  let rules;
+  try { rules = (await (await fetch('/api/permission/rules')).json()).rules; } catch (e) {}
+  if (req !== settings.req) return;
+  settings.rules = rules || 'error'; renderAllRules();
+}
+function renderAllRules() {
+  const rules = settings.rules; if ($('#settings').hidden) return;
+  const where = r => { const s = byId()[r.session_id]; return r.scope === 'project' ? r.directory : s ? cleanTitle(s) : r.session_id; };
+  const html = !rules ? '' : rules === 'error' ? '<div class="none">could not read the rules</div>' : !rules.length ? '<div class="none">no rules</div>'
+    : rules.map(r => `<div class="rrow" data-testid="rule-row" data-rule="${r.rule_id}"><b>${esc(r.tool_name)}</b> ${r.prefix == null ? 'every call' : esc(r.prefix) + ' …'}
+      <div class="where">${esc(r.scope)} · ${esc(where(r))}</div><button data-testid="rule-delete" title="Remove this rule: ask again">×</button></div>`).join('');
+  if (settings.html === html) return;
+  settings.html = html; $('#allRules').innerHTML = html;
+  $('#allRules').querySelectorAll('.rrow').forEach(d => {
+    const x = d.querySelector('button');
+    x.onclick = async () => { x.disabled = true; try { await postJSON('/api/permission/rule/delete', { rule_id: +d.dataset.rule }); } catch (e) {} x.disabled = false; refreshRules(); };
+  });
+}
 function closeFork() {
   stopPolling();
   $('#app').classList.remove('forking'); state.cut = null; state.thread = null; state.threadStack = []; state.threadPath = null; state.threadQuoteSet = null; state.forkPath = null; state.forkParent = null;
@@ -1356,6 +1709,7 @@ function openThread(id, push) {
   if (push && state.thread && state.thread !== id && !state.threadStack.includes(state.thread)) state.threadStack.push(state.thread);
   state.thread = id; state.threadRendered = ''; state.threadPath = null; state.threadForks = [];
   $('#threadMsgs').innerHTML = ''; $('#threadErr').style.display = 'none'; $('#followup').value = ''; $('#crumbs').innerHTML = ''; $('#threadUsage').innerHTML = '';
+  $('#followupAsks').innerHTML = ''; $('#followupRules').innerHTML = ''; showRules($('#followupRules'), id); state.threadAsks = 0;
   $('#mergeNote').hidden = true; $('#threadMerge').hidden = true; $('#threadLabel').hidden = true; $('#followupMerges').hidden = true; delete $('#followupMerges').dataset.key;
   const f = state.forks.find(x => x.id === id);
   if (f) { markCut(f.line); $('#threadQuote').textContent = f.selection; setSelect($('#threadModel'), f.model || $('#model').value); $('#threadPerm').value = f.perm || $('#perm').value; }
@@ -1404,11 +1758,13 @@ async function pollThread() {
     if (atBottom) box.parentElement.scrollTop = box.parentElement.scrollHeight;
   }
   $('#typing').style.display = t.running ? '' : 'none';
-  if (state.threadWasRunning && !t.running) loadSessions();  // the run's end time counts as an interaction
-  state.threadWasRunning = t.running;
-  const warn = !t.running && !t.error && t.deniedCount ? deniedText(t) : '';
+  showAsks($('#followupAsks'), id, asksOf(t));
+  if (state.threadWasRunning && !t.running) seenOnEnd(id, 'thread');
+  if (state.threadWasRunning && !t.running || state.threadAsks !== asksOf(t)) loadSessions();  // the run's end time counts as an interaction
+  state.threadWasRunning = t.running; state.threadAsks = asksOf(t);
+  const warn = afterRunText(t);
   $('#threadErr').className = 'result ' + (t.error ? 'err' : 'warn');
-  $('#threadErr').style.display = t.error || warn ? '' : 'none'; $('#threadErr').textContent = t.error || warn;
+  $('#threadErr').style.display = t.error || warn ? '' : 'none'; $('#threadErr').textContent = [t.error, warn].filter(Boolean).join('\n');
   $('#sendFollowup').disabled = t.running;
   const lc = $('#threadLabel'); if (lc.hidden || lc.dataset.id !== id) { lc.dataset.id = id; labelCtl(lc, () => state.thread, () => ((state.threadIndex || {})[state.thread] || {}).source || null, (txt, cls) => mergeNote(txt, cls), afterLabel); } lc.hidden = false;
   if (t.fork && t.fork.source) { const mc = $('#threadMerge'); if (mc.hidden || mc.dataset.id !== id) { mc.dataset.id = id; mergeCtl(mc, () => state.thread, (txt, cls) => mergeNote(txt, cls)); } mc.hidden = false; setMergeRunning(mc, t.running); }
@@ -1421,6 +1777,7 @@ async function sendFollowup() {
   const r = await fetch('/api/thread/ask', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ id: state.thread, question: q, model: $('#threadModel').value, perm: $('#threadPerm').value, images: takeImages('followup') }) });
   const out = await r.json();
   if (out.error) { $('#threadErr').className = 'result err'; $('#threadErr').textContent = out.error; $('#threadErr').style.display = ''; $('#sendFollowup').disabled = false; return; }
+  state.threadWasRunning = true;
   $('#followup').value = ''; $('#typing').style.display = ''; pollThread(); loadSessions(); mergeStrip('#followupMerges', state.thread, null, true);
 }
 $('#sendFollowup').onclick = sendFollowup;
@@ -1455,6 +1812,8 @@ async function syncDefaults() {
     }
     setSelect($('#model'), s.default_model || '');
     $('#perm').value = s.default_preset && s.default_preset !== 'settings' ? s.default_preset : '';
+    $('#inboxNotify').checked = s.inbox_notify === true;
+    if ($('#settings').hidden) fillSettings(s);
   } catch (e) {}
 }
 syncDefaults();
@@ -1512,7 +1871,7 @@ function setupZoom() {
   const stage = d3.select('#tvStage');
   tree.zoom = d3.zoom().scaleExtent([0.04, 2.5])
     .filter(e => {
-      if (e.type === 'wheel') return e.ctrlKey || !e.target.closest('.tmsgs, textarea, .tc-status, .quote');
+      if (e.type === 'wheel') return e.ctrlKey || !e.target.closest('.tmsgs, textarea, .tc-status, .quote, .perm-box pre');
       if (e.target.closest && e.target.closest('.tcard') && !e.target.closest('.tc-big')) return false;   // text selection and buttons inside cards
       return !e.button;
     })
@@ -1592,7 +1951,7 @@ function renderTree(raw) {
   let changed = false;
   // keep the sidebar in step with the tree: a new or removed fork, or a run starting / ending (also from elsewhere)
   const first = !Object.keys(prev).length;
-  if (!first && raw === tree.polled && (data.nodes.some(n => !prev[n.id] || prev[n.id].running !== n.running) || Object.keys(prev).some(id => !tree.nodes[id]))) loadSessions();
+  if (!first && raw === tree.polled && (data.nodes.some(n => !prev[n.id] || prev[n.id].running !== n.running || asksOf(prev[n.id]) !== asksOf(n)) || Object.keys(prev).some(id => !tree.nodes[id]))) loadSessions();
   for (const id of Object.keys(tree.cards)) if (!tree.nodes[id]) { tree.cards[id].el.remove(); delete tree.cards[id]; changed = true; }
   for (const n of data.nodes) {
     let c = tree.cards[n.id];
@@ -1605,6 +1964,7 @@ function renderTree(raw) {
     // a send is over once a poll that started after it sees no active run (the run row exists before the POST returns)
     if (c.sending && !n.running && tree.reqAt > c.sentAt) { c.sending = false; c.pendingQ = null; setCardStatus(c, ''); loadCardMsgs(c); loadSessions(); }
     c.key = key;
+    showAsks(c.el.querySelector('.perms'), n.id, asksOf(n), treeLayout);
   }
   const order = data.nodes.map(n => n.id + '<' + n.children.join(',')).join(';');
   if (order !== tree.order) { tree.order = order; changed = true; }
@@ -1616,12 +1976,14 @@ function makeCard(n) {
   const el = document.createElement('div'); el.className = 'tcard'; el.dataset.id = n.id;
   el.innerHTML = `<div class="tc-big"></div><div class="tc-sum"></div>
     <div class="tc-acts"><button data-a="open" title="Show this session on the main screen">Open</button><button data-a="expand" title="Show the last messages here">Expand ▾</button><button data-a="send" title="Continue this session from here">Send</button><span class="label-ctl"></span><span class="merge-ctl" hidden></span></div>
+    <div class="perms"></div>
     <div class="tc-exp" hidden><div class="hint"></div><div class="tmsgs"></div></div>
     <div class="tc-fork" hidden></div>
     <div class="tc-send" hidden>
       <textarea id="tcta-${n.id}" placeholder="Continue this session… (⌘⏎) Paste or drop images."></textarea>
       <div class="attach" id="tcta-${n.id}Attach"></div>
       <div class="row"><button class="btn primary" data-a="go">Send</button><select class="permPick" title="Permissions for this reply"></select><select class="modelPick" title="Model for this reply"></select></div>
+      <div class="perm-rules"></div>
     </div>
     <div class="tc-status status"></div>`;
   const c = { id: n.id, el, expanded: false, sending: false, path: null };
@@ -1668,6 +2030,7 @@ function fillCard(c, n) {
     + (n.id === tree.current ? `<span class="tc-flag cur" title="${tree.current === tree.main ? 'the session open on the main screen' : 'the thread open in the thread panel'}">◉ current</span>` : '')
     + (n.id === tree.main && tree.main !== tree.current ? '<span class="tc-flag main" title="the session open on the main screen (the current node is the thread open beside it)">▣ main</span>' : '')
     + (n.running ? '<span class="tc-flag run" title="a run is active">● running</span>' : '')
+    + (asksOf(n) ? '<span class="tc-flag ask" title="a tool call waits for your approval">needs approval</span>' : '')
     + (n.last_run_failed ? `<span class="tc-flag fail" title="last run: ${esc(n.last_run_status)}">✗ failed</span>` : '');
   const kind = n.parent_id ? `fork${n.cut_line != null ? ' · cut L' + n.cut_line : ''}${n.lean ? ' · lean' : ''}` : 'root';
   el.querySelector('.tc-sum').innerHTML = `
@@ -1676,7 +2039,8 @@ function fillCard(c, n) {
     <div class="tc-meta" title="last interacted: ${esc(fmtFull(n.last_interacted_at))}\neffective (incl. forks): ${esc(fmtFull(n.effective_last_interacted_at))}">
       <span class="when">${when != null ? fmtTime(when) : '—'}</span>${n.last_model ? `<span class="mdl">${esc(n.last_model)}</span>` : ''}<span class="cnt">${n.message_count} msg${n.message_count === 1 ? '' : 's'}</span>${n.hidden_count ? `<span class="hid" title="threads labelled dead end, hidden (Hide dead ends)">${n.hidden_count} hidden</span>` : ''}${outcomeTag(n, () => treeDeadAncestor(n.id))}${leanTag(n.lean)}${mergeTags(n.merges)}${commitChip(n.commit_count, n.commits)}${ctxGauge(n.usage)}</div>
     ${n.selection ? `<div class="tc-sel" title="${esc(n.selection)}">“${esc(n.selection)}”</div>` : ''}
-    ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}`;
+    ${n.last_message_preview ? `<div class="tc-prev"><span class="who ${n.last_message_role === 'user' ? 'user' : ''}">${n.last_message_role === 'user' ? 'You' : 'Claude'}</span>${esc(plainText(n.last_message_preview))}</div>` : ''}
+    ${!n.running && permLines(n.permissions) ? `<div class="tc-perm">${esc(permLines(n.permissions))}</div>` : ''}`;
   el.querySelector('.tc-big').title = n.title + ' (click to zoom in)';
   el.querySelector('.tc-big').innerHTML = '<div>' + (n.outcome === 'dead_end' ? '<span class="tc-flag dead" title="dead end">●</span>' : '') + flags.replace(/tc-flag (\w+)"[^>]*>[^<]*/g, 'tc-flag $1">●') + esc(n.title) + '</div>';
   const mc = el.querySelector('.tc-acts .merge-ctl'); if (mc && !mc.hidden) setMergeRunning(mc, n.running);
@@ -1772,7 +2136,7 @@ function toggleSend(c, force) {
   const box = c.el.querySelector('.tc-send'); box.hidden = !(force ?? box.hidden);
   c.el.querySelector('[data-a=send]').classList.toggle('on', !box.hidden);
   syncWide(c); treeLayout();
-  if (!box.hidden) box.querySelector('textarea').focus({ preventScroll: true });
+  if (!box.hidden) { box.querySelector('textarea').focus({ preventScroll: true }); showRules(box.querySelector('.perm-rules'), c.id, treeLayout); }
 }
 function syncWide(c) {
   c.el.classList.toggle('wide', c.expanded || !c.el.querySelector('.tc-fork').hidden);
@@ -1980,6 +2344,7 @@ function cardFork(p) {
 }
 
 loadSessions();
+loadInbox();
 // Sessions used in a terminal move up after the next scan; pick that up when the window regains focus.
 window.addEventListener('focus', () => loadSessions());
 </script>

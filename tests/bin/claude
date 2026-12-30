@@ -2,8 +2,125 @@
 """A fake `claude` CLI for the run tests: appends one user and one assistant line to the
 session transcript under $CLAUDE_CONFIG_DIR and prints stream-json init/result events.
 FAKE_CLAUDE_SLEEP=<s> delays the reply; FAKE_CLAUDE_EXIT=<n> sets the exit code;
-FAKE_CLAUDE_COST=<usd> sets the reported (cumulative) total_cost_usd."""
+FAKE_CLAUDE_COST=<usd> sets the reported (cumulative) total_cost_usd.
+
+Tool calls that need approval (docs/features/permission-approval.md, "What the CLI does with it"):
+FAKE_CLAUDE_TOOLS is a JSON list of steps for every run, or the path of a JSON file
+{"<text in the prompt>": [steps]} read when a run starts. Steps run in order:
+  {"name": "Bash", "input": {...}, "id"?: "toolu_..."}   ask the --permission-prompt-tool and wait
+  {"method": "x/y", "params"?: {...}}                    send any other JSON-RPC request
+  {"sleep": <s>}
+They run only when argv has --mcp-config and --permission-prompt-tool.
+FAKE_CLAUDE_TOOLS_LOG is a JSONL file every run appends its events to (see `log`)."""
 import glob, json, os, re, sys, time, uuid
+
+
+def log(event, **fields):
+    if os.environ.get("FAKE_CLAUDE_TOOLS_LOG"):
+        line = json.dumps({"event": event, "session_id": sid, "pid": os.getpid(), "at": time.time(), **fields}) + "\n"
+        fd = os.open(os.environ["FAKE_CLAUDE_TOOLS_LOG"], os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.write(fd, line.encode())
+        os.close(fd)
+
+
+def requested_steps():
+    spec = os.environ.get("FAKE_CLAUDE_TOOLS")
+    if not spec or "--mcp-config" not in args or "--permission-prompt-tool" not in args:
+        return []
+    if spec.lstrip().startswith("["):
+        return json.loads(spec)
+    with open(spec, encoding="utf-8") as f:
+        return next((steps for marker, steps in json.load(f).items() if marker in prompt), [])
+
+
+class PermissionServer:
+    def __init__(self):
+        import subprocess
+        servers = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]
+        wanted = args[args.index("--permission-prompt-tool") + 1]
+        name = next(n for n in servers if wanted.startswith("mcp__" + n + "__"))
+        self.tool, self.last_id = wanted[len("mcp__" + name + "__"):], 0
+        conf = servers[name]
+        self.proc = subprocess.Popen([conf["command"], *conf.get("args", [])], env={**os.environ, **conf.get("env", {})},
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        log("server_started", server_pid=self.proc.pid, cwd=os.getcwd())
+        init = self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                           "clientInfo": {"name": "claude-code", "version": "9.9.9-fake"}})
+        self.send({"method": "notifications/initialized"})
+        log("handshake", initialize=init, tools_list=self.request("tools/list", {}))
+
+    def send(self, message):
+        try:
+            self.proc.stdin.write((json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode())
+            self.proc.stdin.flush()
+        except BrokenPipeError:
+            pass
+
+    def request(self, method, params):
+        """The whole reply message; None when the server went away."""
+        self.last_id += 1
+        self.send({"id": self.last_id, "method": method, "params": params})
+        for raw in iter(self.proc.stdout.readline, b""):
+            try:
+                reply = json.loads(raw)
+            except ValueError:
+                reply = None
+            if isinstance(reply, dict) and reply.get("id") == self.last_id:
+                return reply
+            log("noise", line=raw.decode("utf-8", "replace"))
+        log("server_died", exit_code=self.proc.wait())
+        return None
+
+    def ask(self, tool_name, tool_input, tool_use_id):
+        log("call", tool_name=tool_name, input=tool_input, tool_use_id=tool_use_id)
+        reply = self.request("tools/call", {"name": self.tool, "_meta": {"claudecode/toolUseId": tool_use_id}, "arguments": {
+            "tool_name": tool_name, "input": tool_input, "tool_use_id": tool_use_id}})
+        try:
+            decision = json.loads(reply["result"]["content"][0]["text"])
+        except (TypeError, KeyError, IndexError, ValueError):
+            decision = None
+        log("result", tool_name=tool_name, input=tool_input, tool_use_id=tool_use_id, reply=reply, decision=decision)
+        return decision or {"behavior": "deny", "message": "fake: unusable answer from the permission server"}
+
+    def close(self):
+        import subprocess
+        self.proc.stdin.close()
+        try:
+            log("server_exit", exit_code=self.proc.wait(5))
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            log("server_exit", exit_code=None)
+
+
+def play_steps(steps, last_uuid):
+    """Runs the steps, writes each tool call and its result to the transcript; returns the last entry's uuid."""
+    def write(role, content):
+        nonlocal last_uuid
+        entry = {"type": role, "uuid": str(uuid.uuid4()), "parentUuid": last_uuid, "sessionId": sid, "cwd": os.getcwd(),
+                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "message": {"role": role, "content": content}}
+        if role == "assistant":
+            entry["message"].update(id="msg_" + entry["uuid"][:8], model=model, stop_reason="tool_use",
+                                    usage={"input_tokens": 3, "output_tokens": 4})
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry) + "\n")
+        last_uuid = entry["uuid"]
+
+    server = PermissionServer()
+    for step in steps:
+        if "sleep" in step:
+            time.sleep(step["sleep"])
+        elif "method" in step:
+            log("reply", method=step["method"], reply=server.request(step["method"], step.get("params", {})))
+        else:
+            tool_use_id = step.get("id") or "toolu_" + uuid.uuid4().hex[:20]
+            write("assistant", [{"type": "tool_use", "id": tool_use_id, "name": step["name"], "input": step["input"]}])
+            decision = server.ask(step["name"], step["input"], tool_use_id)
+            denied = decision.get("behavior") != "allow"
+            write("user", [{"type": "tool_result", "tool_use_id": tool_use_id, "is_error": denied,
+                            "content": decision.get("message") if denied else "FAKE TOOL OUTPUT"}])
+    server.close()
+    return last_uuid
+
 
 args = sys.argv[1:]
 mode = "--session-id" if "--session-id" in args else "--resume"
@@ -19,6 +136,8 @@ hits = glob.glob(os.path.join(cfg, "projects", "*", sid + ".jsonl"))
 path = hits[0] if hits else os.path.join(cfg, "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(os.getcwd())), sid + ".jsonl")
 os.makedirs(os.path.dirname(path), exist_ok=True)
 print(json.dumps({"type": "system", "subtype": "init", "session_id": sid, "model": model, "claude_code_version": "9.9.9-fake"}), flush=True)
+log("start", argv=args, prompt=prompt, cwd=os.getcwd())
+steps = requested_steps()
 time.sleep(float(os.environ.get("FAKE_CLAUDE_SLEEP", "0")))
 parent = None
 if os.path.exists(path):
@@ -32,7 +151,10 @@ u1, u2 = str(uuid.uuid4()), str(uuid.uuid4())
 with open(path, "a", encoding="utf-8") as f:
     f.write(json.dumps({"type": "user", "uuid": u1, "parentUuid": parent, "timestamp": now, "sessionId": sid, "cwd": os.getcwd(),
                         "entrypoint": "sdk-cli", "message": {"role": "user", "content": prompt}}) + "\n")
-    f.write(json.dumps({"type": "assistant", "uuid": u2, "parentUuid": u1, "timestamp": now, "sessionId": sid, "cwd": os.getcwd(),
+last = play_steps(steps, u1) if steps else u1
+now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()) if steps else now
+with open(path, "a", encoding="utf-8") as f:
+    f.write(json.dumps({"type": "assistant", "uuid": u2, "parentUuid": last, "timestamp": now, "sessionId": sid, "cwd": os.getcwd(),
                         "message": {"id": "msg_" + u2[:8], "model": model, "role": "assistant", "stop_reason": "end_turn",
                                     "content": [{"type": "text", "text": "FAKE REPLY to: " + prompt[-60:]}],
                                     "usage": {"input_tokens": 3, "output_tokens": 4}}}) + "\n")

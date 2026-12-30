@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keep the work you put into Claude Code | Daybook</title>
+  <meta name="description" content="Keep the prompts, test cases, replies, and tool results behind your code in a searchable local archive.">
+  <meta property="og:title" content="Keep the work you put into Claude Code | Daybook">
+  <meta property="og:description" content="Keep the prompts, test cases, replies, and tool results behind your code in a searchable local archive.">
+  <meta property="og:site_name" content="Daybook">
+  <meta name="theme-color" content="#f8f4e8">
+  <meta property="og:type" content="website">
+  <link rel="stylesheet" href="variants.css">
+  <script defer src="waitlist.js"></script>
+</head>
+<body class="locke" id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast wrap">
+  <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span>Daybook</a>
+  <nav aria-label="Main navigation"><a class="section-link" href="#proof">Your working papers</a><a href="#email">Join the waitlist ↗</a></nav>
+</header>
+<main class="wrap" id="main">
+  <div class="hero">
+    <section aria-labelledby="headline">
+      <p class="small kicker">A local Claude Code session archive</p>
+      <h1 id="headline">You did the work, <em>too.</em></h1>
+      <p class="dek">Claude wrote the importer. You spotted the missing zero, supplied the edge case, and decided what counted as a fix. Your judgment belongs in the record.</p>
+      <p class="product">Daybook saves your prompts, Claude’s replies, tool results, and token usage in a searchable SQLite file on your Mac.</p>
+      <form class="join" method="post">
+        <label for="email">Email me when Daybook launches</label>
+        <div class="fields"><input type="email" id="email" name="email" autocomplete="email" required placeholder="you@example.com" aria-describedby="signup-note"><button type="submit" disabled>Join the waitlist →</button></div>
+        <input type="hidden" name="tag" value="daybook-site">
+        <p class="hint" id="signup-note" role="status">Preview form · Release list pending setup.</p>
+        <noscript><p class="hint">Enable JavaScript to try the preview form.</p></noscript>
+      </form>
+    </section>
+    <div class="board"><figure class="folder">
+      <figcaption class="small">Working papers / sample session</figcaption>
+      <h2>The orders importer</h2>
+      <dl>
+        <div><dt class="small">Your instruction</dt><dd>“Keep ZIP codes exactly as entered.”</dd></div>
+        <div><dt class="small">Your test case</dt><dd>“Try the Cambridge order. Its ZIP code is 02139.”</dd></div>
+        <div><dt class="small">Claude’s reply</dt><dd>The integer conversion dropped the first zero. Reading the ZIP code as text preserves 02139.</dd></div>
+        <div><dt class="small">Tool result</dt><dd><code>PASS · 02139 → 02139</code></dd></div>
+      </dl>
+      <a class="sample-link" href="orders-sample.sqlite" download>Download sample database ↓</a>
+    </figure></div>
+  </div>
+  <section class="proof" id="proof">
+    <h2>Keep the decisions that made the code worth shipping.</h2>
+    <div><p>Weeks later, someone wants to store customer IDs as numbers. Search your sessions for “Cambridge order” and reopen the exchange that caught the same mistake.</p>
+    <p>Highlight the reply, fork a Claude Code thread to check those IDs, and bring the finding back to the parent. The next job can start with what you learned on the last one.</p></div>
+  </section>
+  <details><summary>The idea behind this page</summary>
+    <p>Locke ties a person’s claim to property to the labor they put into it. Daybook applies that intuition to the developer’s contribution to a paid coding session. <a href="https://www.gutenberg.org/files/7370/7370-h/7370-h.htm#chap05">Locke, <cite>Second Treatise</cite>, chapter V</a></p>
+  </details>
+</main>
+<footer class="wrap"><span>Compare landing pages</span>
+  <nav aria-label="Landing page variants"><a href="locke.html" aria-current="page">Daybook</a> <a href="civic.html">Freehold</a> <a href="paine.html">Back Issue</a></nav>
+</footer>
+</body>
+</html>

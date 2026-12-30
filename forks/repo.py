@@ -168,6 +168,11 @@ def usages(conn):
     return out
 
 
+def list_title(title, origin, depth):
+    title = present.short_title(title)
+    return "↳ " * depth + title if origin == "fork" else title
+
+
 def list_sessions(conn):
     rows = conn.execute("""
         SELECT l.*, sf.path, sf.size_bytes, sf.mtime_ns, x.last_interacted_at, x.effective_last_interacted_at
@@ -181,8 +186,9 @@ def list_sessions(conn):
                                UNION SELECT session_id FROM session_pref)""")}
     first = {r[0]: r[1] for r in conn.execute("SELECT session_id, first_prompt FROM v_session_title")}
     use = usages(conn)
-    from . import commits, labels, merge
+    from . import commits, labels, merge, permissions
     mstates = merge.states(conn)
+    asks = permissions.counts(conn)
     ccount = commits.counts_by_session(conn)
     oc = labels.Outcomes(conn)
     capabilities = {p.key: sorted(p.capabilities) for p in providers.providers()}
@@ -190,9 +196,7 @@ def list_sessions(conn):
     for r in rows:
         fork = forks.get(r["session_id"])
         depth = r["depth"] or 0
-        title = present.short_title(r["title"])
-        if r["origin"] == "fork":
-            title = "↳ " * depth + title
+        title = list_title(r["title"], r["origin"], depth)
         mtime = _epoch(r["last_activity_at"]) or ((r["mtime_ns"] or 0) / 1e9)
         out.append({
             "id": r["session_id"], "path": r["path"] or file_path(conn, r["session_id"]), "provider": r["provider"],
@@ -208,6 +212,7 @@ def list_sessions(conn):
             "effective_last_interacted_at": _epoch(r["effective_last_interacted_at"]),
             "usage": use.get(r["session_id"]),
             "merges": mstates.get(r["session_id"]) or dict(merge.NONE),
+            "permissions": asks.get(r["session_id"]) or dict(permissions.NONE),
             "commit_count": ccount.get(r["session_id"], 0),
             **oc.of(r["session_id"]), "thread_outcomes": oc.thread_outcomes(r["session_id"]),
         })
@@ -308,48 +313,56 @@ def session_meta(conn, session_id):
 
 
 # ------------------------------------------------------------------ Q7 running state
+FAILED_RUN = ("failed", "lost", "killed", "launch_failed")
 DENIAL_RE = re.compile(r"requires approval|was blocked\. For security|haven't granted it yet|Claude requested permissions")
 
 
 def denials(conn, session_id):
     """Permission denials among the tool results of the latest prompted app run on the session.
 
-    A headless run cannot show an approval prompt, so a tool call that the permission preset
-    (or the settings) does not allow comes back as a tool result like "... requires approval",
-    "... was blocked. For security, ..." or "Claude requested permissions to ..., but you haven't
-    granted it yet". Counted per tool result; deniedSample is the first one, capped.
+    A tool call the CLI denies without asking (permission prompts off, a deny rule, a block) comes
+    back as a tool result like "... requires approval", "... was blocked. For security, ..." or
+    "Claude requested permissions to ..., but you haven't granted it yet". A deny given in the app is
+    not one of them, whatever its message says (docs/features/permission-approval.md). Counted per tool result; deniedSample is the first one, capped.
     """
     started = db.one(conn, """SELECT started_at FROM run WHERE session_id = ? AND prompt_id IS NOT NULL
                               ORDER BY started_at DESC LIMIT 1""", session_id)
     if not started:
         return {"deniedCount": 0, "deniedSample": None}
+    from . import permissions
     hits, seen = [], set()
     for r in conn.execute("""SELECT e.entry_id, b.text FROM entry e JOIN content_block b ON b.entry_id = e.entry_id
                              WHERE e.session_id = ? AND e.thread_key = '' AND e.role = 'tool_result'
                                AND e.timestamp >= ? AND b.block_type = 'tool_result' AND b.text IS NOT NULL
                              ORDER BY e.seq, b.position""", (session_id, started)):
-        if r["entry_id"] not in seen and DENIAL_RE.search(r["text"]):
+        if r["entry_id"] not in seen and not r["text"].startswith(permissions.DENIED) and DENIAL_RE.search(r["text"]):
             seen.add(r["entry_id"])
             hits.append(r["text"])
     return {"deniedCount": len(hits), "deniedSample": _cap(hits[0], 200) if hits else None}
 
 
+def run_error(status, result_status, stderr):
+    """The error text of an ended run, or None when it did not fail."""
+    if status not in FAILED_RUN or result_status == "success":
+        return None
+    error = (stderr or "").strip()
+    if not error and status == "lost":
+        error = "the run ended while no app instance was watching it (exit code unknown)"
+    return (error or "claude exited with an error")[-2000:]
+
+
 def activity(conn, session_id):
+    from . import permissions
     r = conn.execute("""SELECT a.active_run_id, a.open_in_cli, a.last_run_status, a.last_run_stderr,
                                (SELECT result_status FROM run WHERE session_id = a.session_id ORDER BY started_at DESC LIMIT 1) AS rs,
                                (SELECT stdout FROM run WHERE session_id = a.session_id ORDER BY started_at DESC LIMIT 1) AS so
                         FROM v_session_activity a WHERE a.session_id = ?""", (session_id,)).fetchone()
     if r is None:
         return {"running": False, "error": None, "openInCli": False, "lastRunStatus": None, "deniedCount": 0,
-                "deniedSample": None}
-    error = None
-    if r["last_run_status"] in ("failed", "lost", "killed", "launch_failed") and r["rs"] != "success":
-        error = (r["last_run_stderr"] or "").strip()
-        if not error and r["last_run_status"] == "lost":
-            error = "the run ended while no app instance was watching it (exit code unknown)"
-        error = (error or "claude exited with an error")[-2000:]
+                "deniedSample": None, "permissions": dict(permissions.NONE)}
+    error = run_error(r["last_run_status"], r["rs"], r["last_run_stderr"])
     return {"running": r["active_run_id"] is not None, "error": error, "openInCli": bool(r["open_in_cli"]),
-            "lastRunStatus": r["last_run_status"], **denials(conn, session_id)}
+            "lastRunStatus": r["last_run_status"], **denials(conn, session_id), "permissions": permissions.count(conn, session_id)}
 
 
 # ------------------------------------------------------------------ Q4 chips / children
@@ -723,7 +736,6 @@ def directories(conn):
 # ------------------------------------------------------------------ tree view (docs/features/tree-view.md)
 PREVIEW_MAX = 280
 SELECTION_MAX = 280
-FAILED_RUN = ("failed", "lost", "killed", "launch_failed")
 
 
 def _strip_fork_preamble(text):
@@ -740,6 +752,21 @@ def _strip_fork_preamble(text):
 def _cap(text, limit):
     text = re.sub(r"\s+", " ", text or "").strip()
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def last_message(conn, session_id):
+    """(preview, role) of the last prompt or reply with text; (None, None) without one."""
+    for p in conn.execute("""SELECT m.role, b.text FROM v_main_entry m
+                             JOIN content_block b ON b.entry_id = m.entry_id AND b.parent_block_id IS NULL
+                                  AND b.block_type = 'text'
+                             LEFT JOIN cc_entry ce ON ce.entry_id = m.entry_id
+                             WHERE m.session_id = ? AND m.role IN ('human', 'assistant')
+                               AND coalesce(ce.is_sidechain, 0) = 0 AND coalesce(ce.is_meta, 0) = 0
+                             ORDER BY m.seq DESC, b.position DESC LIMIT 12""", (session_id,)):
+        text = present.IMAGE_MARKER_RE.sub("[image]", present.clean_text(p["text"]))
+        if text.strip():
+            return _cap(_strip_fork_preamble(text), PREVIEW_MAX), "user" if p["role"] == "human" else "assistant"
+    return None, None
 
 
 def family_root(conn, session_id):
@@ -777,8 +804,9 @@ def tree(conn, session_id):
         WHERE l.session_id IN ({marks})""", ids)}
     use = usages(conn)
     lean_by = leans(conn)
-    from . import commits, labels, merge
+    from . import commits, labels, merge, permissions
     mstates = merge.states(conn)
+    asks = permissions.counts(conn)
     ccount = commits.counts_by_session(conn)
     cprev = commits.previews(conn, ids)
     oc = labels.Outcomes(conn)
@@ -789,19 +817,7 @@ def tree(conn, session_id):
             continue
         model = db.one(conn, """SELECT m.model FROM v_message m WHERE m.session_id = ? AND m.role = 'assistant'
                                   AND m.model IS NOT NULL AND m.model <> '<synthetic>' ORDER BY m.seq DESC LIMIT 1""", sid)
-        preview, preview_role = None, None
-        for p in conn.execute("""SELECT m.role, b.text FROM v_main_entry m
-                                 JOIN content_block b ON b.entry_id = m.entry_id AND b.parent_block_id IS NULL
-                                      AND b.block_type = 'text'
-                                 LEFT JOIN cc_entry ce ON ce.entry_id = m.entry_id
-                                 WHERE m.session_id = ? AND m.role IN ('human', 'assistant')
-                                   AND coalesce(ce.is_sidechain, 0) = 0 AND coalesce(ce.is_meta, 0) = 0
-                                 ORDER BY m.seq DESC, b.position DESC LIMIT 12""", (sid,)):
-            text = present.IMAGE_MARKER_RE.sub("[image]", present.clean_text(p["text"]))
-            if text.strip():
-                preview = _cap(_strip_fork_preamble(text), PREVIEW_MAX)
-                preview_role = "user" if p["role"] == "human" else "assistant"
-                break
+        preview, preview_role = last_message(conn, sid)
         status = r["last_run_status"]
         nodes[sid] = {
             "id": sid, "parent_id": r["parent_session_id"], "provider": r["provider"],
@@ -818,6 +834,7 @@ def tree(conn, session_id):
             "last_message_at": _epoch(r["last_activity_at"]),
             "usage": use.get(sid), "lean": lean_by.get(sid),
             "merges": mstates.get(sid) or dict(merge.NONE),
+            "permissions": asks.get(sid) or dict(permissions.NONE),
             "commit_count": ccount.get(sid, 0), "commits": cprev.get(sid, []),
             **oc.of(sid), "thread_outcomes": oc.thread_outcomes(sid),
         }

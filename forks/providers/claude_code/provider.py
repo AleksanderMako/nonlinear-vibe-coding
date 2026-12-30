@@ -137,6 +137,9 @@ class ClaudeCode(base.Provider):
     def build_argv(self, mode, session_id, prompt, model, preset_argv, image_blocks, add_dirs=()):
         return runner.build_argv(mode, session_id, prompt, model, preset_argv, image_blocks, add_dirs=add_dirs)
 
+    def permission_argv(self, session_id, adapter_env):
+        return runner.permission_argv(session_id, adapter_env)
+
     def child_env(self, executable):
         return runner.child_env(executable, None if config.claude_dir_is_default() else config.claude_dir())
 

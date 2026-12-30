@@ -906,4 +906,4 @@ def test_a9_health_migrations(app):
     app.label(C, "dead_end")
     st, h = app.get("/api/health")
     assert st == 200 and h["ok"] is True, h
-    assert "0010.outcome-labels" in h["migrations"] and h["migrations"][-1] == "0011.search-recall", h["migrations"]
+    assert "0010.outcome-labels" in h["migrations"] and h["migrations"][-1] == "0013.attention-inbox", h["migrations"]

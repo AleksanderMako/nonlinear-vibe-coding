@@ -100,6 +100,11 @@ class Provider:
     def build_argv(self, mode, session_id, prompt, model, preset_argv, image_blocks, add_dirs=()):
         raise NotImplementedError
 
+    def permission_argv(self, session_id, adapter_env):
+        """argv, added after the preset's, that makes a headless run ask the app before a tool call its preset does not
+        cover, through an adapter process (environment: adapter_env) calling permissions.decide(); [] = cannot ask."""
+        return []
+
     def child_env(self, executable):
         import os
         env = dict(os.environ)

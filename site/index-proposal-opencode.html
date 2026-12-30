@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nonlinear — Own Your Claude Code Sessions: Fork &amp; Search</title>
+<meta name="description" content="Capture every Claude Code prompt, reply, tool call and token count in a local archive. Search your history, fork any passage. Join the macOS waitlist.">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#070a12">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23070a12'/%3E%3Cpath d='M9 7h6v18H9zm8 0h6v9h-6z' fill='%2338e8ff'/%3E%3C/svg%3E">
+<!-- Set these in CONFIG at the bottom of the file before publishing. -->
+<link rel="canonical" href="https://example.com/" id="canonical">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nonlinear">
+<meta property="og:title" content="Nonlinear — Own your Claude Code sessions">
+<meta property="og:description" content="Every prompt, reply, tool call and token count, kept in a local searchable archive. Fork any passage in your Claude Code history.">
+<meta property="og:url" content="https://example.com/" id="og-url">
+<meta property="og:image" content="" id="og-image">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Nonlinear — Own your Claude Code sessions">
+<meta name="twitter:description" content="A local, searchable archive and branching workspace for Claude Code sessions.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Nonlinear — Claude Session Forks",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS",
+      "description": "A local desktop app that archives Claude Code sessions, prompts, replies, tool calls and token usage into SQLite, with full-text search and branching forks from any passage.",
+      "featureList": [
+        "Incremental ingestion of Claude Code transcripts without modifying them",
+        "Full-text search across prompts, replies and thinking",
+        "Fork a real Claude Code session from any highlighted passage",
+        "Context window and token cost tracking",
+        "Lean forks, merge back, outcome labels and commit links",
+        "Local SQLite archive with backups and exports"
+      ],
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "Does Nonlinear modify my Claude Code transcripts?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. Nonlinear reads ~/.claude/projects and other Claude Code files incrementally and never modifies them. Forks are written as new session transcript files alongside the originals." }
+        },
+        {
+          "@type": "Question",
+          "name": "What happens when Claude Code deletes old transcripts?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Claude Code removes transcripts after roughly 30 days. Nonlinear stores every ingested message, tool call, model, token count and cost in a local SQLite database with daily backups and JSON exports, so the session stays browsable and searchable." }
+        },
+        {
+          "@type": "Question",
+          "name": "Does it need an API key or send my prompts to a server?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No API key, account or server. Forks and follow-ups run the claude CLI you already have installed, with your own login and permission settings, in the session's own project directory." }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I fork a conversation from an earlier message?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. Highlight any passage in a transcript and Nonlinear creates a real Claude Code session containing the history up to that point, anchored to the passage you selected. Forks can be nested, shown as a tree, and their findings merged back into the parent." }
+        }
+      ]
+    }
+  ]
+}
+</script>
+<style>
+  :root {
+    --bg: #070a12;
+    --panel: #0d1322;
+    --panel-2: #111a2d;
+    --border: #1f2b48;
+    --text: #e7eeff;
+    --muted: #9aa9cc;
+    --cyan: #38e8ff;
+    --magenta: #ff52d9;
+    --acid: #c8ff4d;
+    --amber: #ffbf5c;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --radius: 12px;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
+    background-image:
+      radial-gradient(ellipse 60% 45% at 85% 0%, rgba(56,232,255,.09), transparent 70%),
+      radial-gradient(ellipse 50% 40% at 5% 38%, rgba(255,82,217,.06), transparent 70%),
+      linear-gradient(rgba(56,232,255,.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(56,232,255,.025) 1px, transparent 1px);
+    background-size: auto, auto, 48px 48px, 48px 48px;
+  }
+  a { color: var(--cyan); }
+  a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--cyan); outline-offset: 3px;
+  }
+  .skip { position: absolute; left: -9999px; top: 0; background: var(--cyan); color: #04070e; padding: 10px 16px; z-index: 10; }
+  .skip:focus { left: 12px; top: 12px; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .mono { font-family: var(--mono); }
+  .eyebrow {
+    font: 600 12px/1.4 var(--mono); letter-spacing: .16em; text-transform: uppercase;
+    color: var(--cyan); margin: 0 0 14px;
+  }
+  h1, h2, h3 { letter-spacing: -.02em; line-height: 1.12; margin: 0; text-wrap: balance; }
+  h1 { font-size: clamp(36px, 5.2vw, 60px); font-weight: 750; }
+  h1 .hl { color: var(--acid); }
+  h2 { font-size: clamp(28px, 3.6vw, 42px); font-weight: 720; }
+  h3 { font-size: 19px; font-weight: 680; letter-spacing: -.01em; }
+  p { margin: 0; }
+  .lede { font-size: 19px; color: var(--muted); max-width: 58ch; margin-top: 20px; }
+
+  /* Nav */
+  header.site {
+    position: sticky; top: 0; z-index: 5;
+    background: rgba(7,10,18,.86); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  header.site .wrap { display: flex; align-items: center; gap: 24px; min-height: 66px; }
+  .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 780; letter-spacing: .16em; text-transform: uppercase; font-size: 15px; }
+  .brand svg { width: 22px; height: 22px; flex: none; }
+  .brand small { display: block; font: 500 10px/1 var(--mono); letter-spacing: .08em; color: var(--muted); text-transform: none; margin-top: 3px; }
+  nav.links { display: flex; gap: 22px; margin-left: auto; }
+  nav.links a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 550; }
+  nav.links a:hover { color: var(--text); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 12px 20px; border-radius: 8px; border: 1px solid var(--cyan);
+    color: var(--cyan); background: transparent; text-decoration: none;
+    font: 680 14px/1.2 var(--sans); cursor: pointer; transition: background .15s, color .15s, border-color .15s;
+  }
+  .btn:hover { background: rgba(56,232,255,.12); }
+  .btn.primary { background: var(--acid); border-color: var(--acid); color: #08100a; }
+  .btn.primary:hover { background: #daff85; }
+  .btn.sm { padding: 9px 15px; font-size: 13px; }
+  header.site .btn { margin-left: 8px; }
+
+  /* Hero */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 44px; align-items: center; padding: 64px 0 72px; }
+  .ctas { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+  .trust { margin-top: 18px; font: 500 12px/1.6 var(--mono); color: var(--muted); }
+  .trust span { color: var(--acid); }
+
+  /* Product mock */
+  .demo { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,.5), 0 0 0 1px rgba(56,232,255,.05); }
+  .demo-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel-2); font: 500 11px/1 var(--mono); color: var(--muted); }
+  .dots { display: flex; gap: 5px; }
+  .dots i { width: 8px; height: 8px; border-radius: 50%; background: #33415f; }
+  .demo-bar .tag { margin-left: auto; color: var(--cyan); letter-spacing: .06em; }
+  .demo-body { display: grid; grid-template-columns: 132px minmax(0, 1fr); min-height: 330px; }
+  .demo-side { border-right: 1px solid var(--border); padding: 10px 8px; background: rgba(0,0,0,.18); }
+  .demo-side .label { font: 600 10px/1 var(--mono); letter-spacing: .12em; color: var(--muted); padding: 4px 6px 10px; }
+  .demo-side .row { padding: 7px 6px; border-radius: 6px; font: 500 11px/1.35 var(--mono); color: var(--muted); }
+  .demo-side .row.on { background: rgba(255,82,217,.13); color: var(--text); border-left: 2px solid var(--magenta); }
+  .demo-side .row small { display: block; color: var(--muted); opacity: .8; font-size: 9px; margin-top: 2px; }
+  .demo-main { padding: 14px 16px; min-width: 0; }
+  .msg { border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 9px; background: rgba(255,255,255,.02); font-size: 12.5px; line-height: 1.5; }
+  .msg .role { font: 600 9.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 5px; }
+  .msg.user .role { color: var(--cyan); }
+  .msg.assistant .role { color: var(--magenta); }
+  .msg .sel { background: rgba(200,255,77,.2); box-shadow: 0 0 0 1px rgba(200,255,77,.45); border-radius: 3px; color: #f4ffe0; }
+  .fork-callout { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; padding: 8px 10px; border: 1px dashed rgba(200,255,77,.55); border-radius: 8px; background: rgba(200,255,77,.06); font: 500 11px/1.4 var(--mono); }
+  .fork-callout .chip { background: var(--acid); color: #08100a; padding: 3px 7px; border-radius: 4px; font-weight: 700; }
+  .ledger { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .ledger div { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: rgba(0,0,0,.22); }
+  .ledger strong { display: block; font: 700 15px/1.2 var(--mono); color: var(--text); }
+  .ledger span { font: 500 10px/1.4 var(--mono); color: var(--muted); }
+  .ledger .cyan { color: var(--cyan); }
+  .ledger .acid { color: var(--acid); }
+
+  /* Sections */
+  section { border-top: 1px solid var(--border); padding: 68px 0; }
+  section .intro { max-width: 68ch; margin-bottom: 32px; }
+  section .intro p { color: var(--muted); margin-top: 12px; font-size: 17px; }
+
+  /* Problem band */
+  .problem { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .problem div { border-left: 2px solid var(--magenta); padding: 4px 0 4px 16px; }
+  .problem strong { display: block; font-size: 16px; margin-bottom: 4px; }
+  .problem p { color: var(--muted); font-size: 14.5px; }
+
+  /* Feature grid */
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .card {
+    background: linear-gradient(160deg, var(--panel-2), var(--panel));
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 22px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card:hover { border-color: rgba(56,232,255,.45); }
+  .card .k { font: 600 10px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--cyan); }
+  .card p { color: var(--muted); font-size: 14.5px; }
+  .card .proof { margin-top: auto; padding-top: 8px; font: 500 11.5px/1.5 var(--mono); color: var(--acid); border-top: 1px solid var(--border); word-break: break-word; }
+
+  /* How it works */
+  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
+  .step .n { font: 700 12px/1 var(--mono); letter-spacing: .16em; color: var(--magenta); }
+  .step h3 { margin: 12px 0 8px; }
+  .step p { color: var(--muted); font-size: 15px; }
+  .step code { font: 500 13px var(--mono); color: var(--cyan); background: rgba(56,232,255,.07); padding: 1px 5px; border-radius: 4px; }
+
+  /* FAQ */
+  .faq { max-width: 780px; }
+  details { border-bottom: 1px solid var(--border); padding: 16px 0; }
+  details:first-of-type { border-top: 1px solid var(--border); }
+  summary { cursor: pointer; font-weight: 640; font-size: 16px; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--cyan); font: 600 20px/1 var(--mono); }
+  details[open] summary::after { content: "−"; }
+  details p { color: var(--muted); margin-top: 10px; font-size: 15px; }
+
+  /* Waitlist */
+  .waitlist {
+    background: linear-gradient(135deg, rgba(56,232,255,.08), rgba(255,82,217,.08)), var(--panel);
+    border: 1px solid rgba(56,232,255,.4); border-radius: 16px;
+    padding: 40px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 36px; align-items: center;
+  }
+  .waitlist p { color: var(--muted); margin-top: 12px; font-size: 16px; }
+  .waitlist ul { margin: 18px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 14px; }
+  .waitlist li { padding-left: 20px; position: relative; margin-top: 6px; }
+  .waitlist li::before { content: "✓"; position: absolute; left: 0; color: var(--acid); font-weight: 700; }
+  form.sub { display: flex; flex-direction: column; gap: 10px; }
+  form.sub label { font: 600 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--cyan); }
+  form.sub .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  form.sub input[type=email] {
+    flex: 1 1 210px; min-width: 0; padding: 12px 14px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    font: 15px var(--sans);
+  }
+  form.sub input[type=email]:focus { border-color: var(--cyan); outline: none; }
+  form.sub .fine { font: 500 11.5px/1.5 var(--mono); color: var(--muted); }
+  form.sub .msg { font: 500 13px/1.5 var(--mono); color: var(--acid); min-height: 1.4em; }
+
+  footer { border-top: 1px solid var(--border); padding: 30px 0 44px; color: var(--muted); font: 500 13px/1.6 var(--mono); }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; }
+  footer a { color: var(--muted); text-decoration: none; }
+  footer a:hover { color: var(--cyan); }
+
+  @media (max-width: 900px) {
+    .hero, .waitlist { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+    .hero { padding: 44px 0 56px; }
+    .grid, .problem, .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .wrap { padding: 0 18px; }
+    nav.links { display: none; }
+    header.site .btn { margin-left: auto; }
+    .grid, .problem, .steps { grid-template-columns: minmax(0, 1fr); }
+    .demo-body { grid-template-columns: minmax(0, 1fr); }
+    .demo-side { display: none; }
+    .ledger { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .waitlist { padding: 26px 20px; }
+    section { padding: 52px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Nonlinear home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h6v18H3zm8 0h6v10h-6z" fill="#38e8ff"/><path d="M17 17h4v4h-4z" fill="#c8ff4d"/></svg>
+      <span>Nonlinear<small>Claude Session Forks</small></span>
+    </a>
+    <nav class="links" aria-label="Page sections">
+      <a href="#why">Why</a>
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/" data-cfg="github">GitHub</a>
+    </nav>
+    <a class="btn primary sm" href="#waitlist">Join the waitlist</a>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+    <section class="hero" id="top" style="border-top:0">
+      <div>
+        <p class="eyebrow">For Claude Code · macOS · local &amp; open source</p>
+        <h1>Own every prompt, reply and <span class="hl">token</span> your sessions produce.</h1>
+        <p class="lede">Nonlinear captures your Claude Code sessions into a local, searchable archive and lets you branch from any passage. Nothing gets lost to a 30-day deletion, a scrolled-past answer, or a linear chat window.</p>
+        <div class="ctas">
+          <a class="btn primary" href="#waitlist">Join the waitlist</a>
+          <a class="btn" href="#features">Explore the features</a>
+        </div>
+        <p class="trust"><span>✓</span> Reads <code>~/.claude</code> without modifying it &nbsp;·&nbsp; <span>✓</span> No API key or account &nbsp;·&nbsp; <span>✓</span> Your own <code>claude</code> CLI</p>
+      </div>
+
+      <div class="demo" role="img" aria-label="Nonlinear product preview: a captured Claude Code transcript with a highlighted passage, a fork created from that passage, and a session ledger showing 422k of 1M context tokens, 2 compactions and $14.64 spent">
+        <div class="demo-bar">
+          <span class="dots"><i></i><i></i><i></i></span>
+          <span>payments-api · claude-opus-5</span>
+          <span class="tag">SESSION ARCHIVE</span>
+        </div>
+        <div class="demo-body">
+          <div class="demo-side">
+            <div class="label">SESSIONS</div>
+            <div class="row on">GTM container ID<small>42% · $14.64 · 38 msgs</small></div>
+            <div class="row">migrate billing webhook<small>78% · $31.02 · 91 msgs</small></div>
+            <div class="row">debug retry storm<small>19% · $3.80 · 16 msgs</small></div>
+            <div class="row">└ fork: check the JSON<small>7% · 31 msgs</small></div>
+          </div>
+          <div class="demo-main">
+            <div class="msg user"><div class="role">You · 10:41</div>Find where the GTM container ID is injected on the checkout page.</div>
+            <div class="msg assistant"><div class="role">Claude · 10:42 · 18,420 tokens · $0.61</div>Four places set it. <span class="sel">The loader in <code>checkout.js</code> reads it from the server config, while the other three read stale environment variables</span> — so only one path reflects a change.</div>
+            <div class="fork-callout"><span class="chip">FORK FROM HERE</span><span>cut at this passage → new real Claude session</span></div>
+            <div class="msg user"><div class="role">Fork · 10:47 · anchors to the highlight above</div>Which of those four is actually live in production?</div>
+            <div class="ledger">
+              <div><strong class="cyan">422k / 1M</strong><span>context at last reply</span></div>
+              <div><strong>2</strong><span>compactions</span></div>
+              <div><strong class="acid">$14.64</strong><span>recorded cost</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="why" aria-labelledby="why-h">
+      <div class="intro">
+        <p class="eyebrow">The problem</p>
+        <h2 id="why-h">You spend a fortune on context. Then Claude Code deletes the receipt.</h2>
+        <p>Claude Code's transcripts are the most detailed record of how you think, what you tried, what failed, and what each decision cost. But they vanish after about 30 days, live as one linear scroll, and are awkward to search or revisit.</p>
+      </div>
+      <div class="problem">
+        <div><strong>Your history expires</strong><p>Transcripts under <code>~/.claude/projects</code> are cleaned up after roughly 30 days. The prompt that solved a hard bug last month is simply gone.</p></div>
+        <div><strong>Conversations are linear</strong><p>Exploring two answers means overwriting one path, scrolling back through hundreds of messages, or starting over and losing the context you paid for.</p></div>
+        <div><strong>Tokens are a blur</strong><p>Context fills up, compactions happen, costs add up — and there is no persistent ledger tying prompts, tool output and shipped commits together.</p></div>
+      </div>
+    </section>
+
+    <section id="features" aria-labelledby="features-h">
+      <div class="intro">
+        <p class="eyebrow">What Nonlinear does</p>
+        <h2 id="features-h">A permanent, searchable archive — and a branching workspace on top of it.</h2>
+        <p>Every feature is built on the same local database of sessions, inputs, outputs and token usage.</p>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <span class="k">Capture</span>
+          <h3>Every input and output, kept</h3>
+          <p>Incrementally ingests Claude Code transcripts and subagent transcripts: your prompts, Claude's replies and thinking, tool calls and results, pasted images, models, token counts and reported cost. Original files are never touched.</p>
+          <div class="proof">~/.claude/projects/*.jsonl → read-only ingest</div>
+        </article>
+        <article class="card">
+          <span class="k">Ownership</span>
+          <h3>An archive that outlives the CLI</h3>
+          <p>When Claude Code deletes a transcript after ~30 days, its rows stay in your SQLite database. Daily backups and JSON exports keep the whole history inspectable in any SQL client.</p>
+          <div class="proof">1 SQLite DB · WAL · FTS5 · daily backups</div>
+        </article>
+        <article class="card">
+          <span class="k">Recall</span>
+          <h3>Search everything you ever asked</h3>
+          <p>Stemmed full-text search across prompts, replies and thinking, with ranked matches, dates and the prompt each reply answered. Optionally index tool output. Local Codex sessions are searchable alongside Claude.</p>
+          <div class="proof">"billing webhook" → 14 hits · best / oldest / newest</div>
+        </article>
+        <article class="card">
+          <span class="k">Branch</span>
+          <h3>Fork from any passage</h3>
+          <p>Highlight a line in any message and ask a question. Nonlinear writes a real Claude Code session cut at that exact point, anchored to the passage, and shows the whole family as an explorable tree — including forks of forks.</p>
+          <div class="proof">cut L174 · anchor offset 218 · real session ID</div>
+        </article>
+        <article class="card">
+          <span class="k">Cost-aware</span>
+          <h3>Lean forks &amp; merge back</h3>
+          <p>Heavy history? A lean fork summarises the prefix instead of inheriting 422k tokens on every reply. When a thread finds an answer, merge its result back onto the parent's next prompt with full provenance.</p>
+          <div class="proof">inherits 422k → starts at ~45k · "MERGED"</div>
+        </article>
+        <article class="card">
+          <span class="k">Control</span>
+          <h3>See what shipped, and what needs you</h3>
+          <p>Context gauges against the model's real window, an attention inbox for approvals and finished runs, outcome labels, permission approval in the app, and commit links that show which edits survived into code.</p>
+          <div class="proof">42% context · 1 approval · 3 commits · 2 adopted</div>
+        </article>
+      </div>
+    </section>
+
+    <section id="how" aria-labelledby="how-h">
+      <div class="intro">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-h">Local by design. Inspectable by default.</h2>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <span class="n">01 / READ</span>
+          <h3>It watches the files Claude Code writes</h3>
+          <p>A background scan reads <code>~/.claude/projects</code>, <code>history.jsonl</code>, settings and memory files incrementally, picking up sessions started in any terminal. Claude Code's files are never modified.</p>
+        </div>
+        <div class="step">
+          <span class="n">02 / KEEP</span>
+          <h3>One SQLite database is the archive</h3>
+          <p>Messages, tool calls, lineage, anchors, models, token usage, costs, labels and runs live in one SQLite file with full-text search, automatic backups and JSON exports. Open it with any SQL tool.</p>
+        </div>
+        <div class="step">
+          <span class="n">03 / BRANCH</span>
+          <h3>Forks run your own <code>claude</code> CLI</h3>
+          <p>A fork starts a genuine Claude Code session in the project's own directory, using your existing login and permission settings. No API key, no proxy, no cloud service, no prompts leaving your machine.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" aria-labelledby="faq-h">
+      <div class="intro">
+        <p class="eyebrow">Questions</p>
+        <h2 id="faq-h">Short answers</h2>
+      </div>
+      <div class="faq">
+        <details open>
+          <summary>Does Nonlinear modify my Claude Code transcripts?</summary>
+          <p>No. It reads <code>~/.claude</code> incrementally and never modifies the files there. Forks are written as new, separate transcript files with their own session IDs, so original sessions stay intact.</p>
+        </details>
+        <details>
+          <summary>What happens when Claude Code deletes old sessions?</summary>
+          <p>Claude Code removes transcripts after about 30 days. Nonlinear has already ingested them into its own SQLite database with daily backups and JSON exports, so those sessions remain browsable, searchable and forkable.</p>
+        </details>
+        <details>
+          <summary>Do I need an API key, an account, or a server?</summary>
+          <p>No. Nonlinear is a macOS desktop app that runs the <code>claude</code> CLI you already have installed, with your existing subscription and permission settings. There is no backend, telemetry or API billing.</p>
+        </details>
+        <details>
+          <summary>How is this different from Claude Code's own resume or rewind?</summary>
+          <p>Resume continues one linear session; rewind moves inside it. Nonlinear keeps the complete branching family visible at once, caches the history in a permanent searchable database, tracks context and cost, and can start a heavy fork from a compact summary instead of copying every token.</p>
+        </details>
+        <details>
+          <summary>Does it work with other coding agents?</summary>
+          <p>Local Codex rollout sessions are ingested alongside Claude Code sessions for browsing and full-text search today, with deeper provider support planned.</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="waitlist" aria-labelledby="waitlist-h" style="border-top:0">
+      <div class="waitlist">
+        <div>
+          <p class="eyebrow">Waitlist · macOS release</p>
+          <h2 id="waitlist-h">Be first in when Nonlinear ships.</h2>
+          <p>Leave your email for an early-access invite and a short note when the public release is ready.</p>
+          <ul>
+            <li>One email when the release is available</li>
+            <li>Early access to new features as they land</li>
+            <li>No onboarding drip, no tracking, unsubscribe anytime</li>
+          </ul>
+        </div>
+        <form class="sub" id="subscribe" method="post" target="_blank" action="https://buttondown.com/api/emails/embed-subscribe/your-username">
+          <label for="email">Your email</label>
+          <div class="row">
+            <input id="email" name="email" type="email" required placeholder="you@example.com" autocomplete="email">
+            <button class="btn primary" type="submit">Join the waitlist</button>
+          </div>
+          <input type="hidden" name="tag" value="nonlinear-waitlist">
+          <div class="msg" id="msg" role="status" aria-live="polite"></div>
+          <span class="fine">Your address is used for release announcements only. Powered by Buttondown.</span>
+        </form>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Nonlinear · Claude Session Forks · local-first, open source</span>
+    <span><a href="https://github.com/" data-cfg="github">GitHub</a> · <a href="#features">Features</a> · <a href="#faq">FAQ</a> · <a href="#top">Top</a></span>
+  </div>
+</footer>
+
+<script>
+  // Publish checklist: set real values here, then update the static <title>/<meta> tags above
+  // for crawlers that do not run JavaScript (canonical, og:url, og:image).
+  const CONFIG = {
+    github: "https://github.com/",          // repo URL
+    buttondown: "your-username",            // Buttondown newsletter username
+    siteUrl: "https://example.com/",        // canonical origin
+    ogImage: ""                             // 1200x630 PNG URL
+  };
+
+  document.querySelectorAll('[data-cfg="github"]').forEach(a => { a.href = CONFIG.github; });
+  const canonical = document.getElementById('canonical');
+  const ogUrl = document.getElementById('og-url');
+  const ogImage = document.getElementById('og-image');
+  if (CONFIG.siteUrl) { canonical.href = CONFIG.siteUrl; ogUrl.content = CONFIG.siteUrl; }
+  if (CONFIG.ogImage) { ogImage.content = CONFIG.ogImage; }
+
+  const form = document.getElementById('subscribe');
+  const msg = document.getElementById('msg');
+  form.action = 'https://buttondown.com/api/emails/embed-subscribe/' + CONFIG.buttondown;
+  form.addEventListener('submit', e => {
+    const email = document.getElementById('email').value.trim();
+    if (CONFIG.buttondown === 'your-username' || window.claude) {
+      e.preventDefault();
+      msg.textContent = 'Preview mode: set CONFIG.buttondown before publishing. Then this subscribes ' + email + ' to the waitlist via Buttondown.';
+      return;
+    }
+    msg.textContent = 'Opening Buttondown to confirm ' + email + '…';
+  });
+</script>
+</body>
+</html>

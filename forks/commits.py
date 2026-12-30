@@ -1180,13 +1180,38 @@ def by_sha(conn, sha):
     return {"commit": commit_dict(conn, cid), "sessions": sessions}
 
 
-def unshipped(conn, session_id):
+def work_tree_test():
+    """in_work_tree(path, cwd): whether the file's directory or an ancestor contains .git. Remembers the directories
+    it looked at, so use a new one per request."""
+    has_git, by_dir = {}, {}
+
+    def inside(real):
+        if real not in has_git:
+            up = os.path.dirname(real)
+            has_git[real] = os.path.exists(os.path.join(real, ".git")) or (up != real and inside(up))
+        return has_git[real]
+
+    def in_work_tree(path, cwd):
+        if not isinstance(path, str) or not path:
+            return False
+        folder = os.path.dirname(os.path.join(cwd or "", path))
+        if not os.path.isabs(folder):
+            return False
+        if folder not in by_dir:
+            by_dir[folder] = inside(os.path.realpath(folder))
+        return by_dir[folder]
+    return in_work_tree
+
+
+def unshipped(conn, session_id, in_work_tree=None):
+    """The session's edits in no commit, oldest first; with in_work_tree only those it accepts."""
     if not db.one(conn, "SELECT 1 FROM session WHERE session_id = ?", session_id):
         raise NotFound("unknown session")
-    rows = _q(conn, """SELECT o.tool_call_id, t.name AS tool, cb.input_json, ce.timestamp AS called_at
+    rows = _q(conn, """SELECT o.tool_call_id, t.name AS tool, cb.input_json, ce.timestamp AS called_at, d.path AS cwd
                        FROM edit_outcome o JOIN tool_call tc ON tc.tool_call_id = o.tool_call_id
                        JOIN tool t ON t.tool_id = tc.tool_id
                        JOIN content_block cb ON cb.block_id = tc.call_block_id JOIN entry ce ON ce.entry_id = cb.entry_id
+                       LEFT JOIN directory d ON d.directory_id = ce.directory_id
                        WHERE tc.session_id = ? AND o.commit_id IS NULL ORDER BY ce.timestamp, o.tool_call_id""", session_id)
     out = []
     for r in rows:
@@ -1195,8 +1220,33 @@ def unshipped(conn, session_id):
         except ValueError:
             inp = {}
         fp = inp.get("notebook_path") if r["tool"] == "NotebookEdit" else inp.get("file_path")
+        if in_work_tree and not in_work_tree(fp, r["cwd"]):
+            continue
         out.append({"tool_call_id": r["tool_call_id"], "tool": r["tool"], "file_path": fp, "called_at": r["called_at"]})
     return {"edits": out}
+
+
+def unshipped_since(conn, since, in_work_tree):
+    """{session_id: newest called_at} of the sessions with an unshipped edit in a work tree called at or after since (ISO).
+    The first step finds the few sessions active since then through entry_session_time, not every old edit."""
+    out = {}
+    for r in conn.execute("""
+        WITH thread AS (SELECT session_id, '' AS thread_key FROM session
+                        UNION ALL SELECT session_id, native_agent_id FROM subagent),
+             recent AS MATERIALIZED (SELECT session_id, thread_key FROM thread t WHERE EXISTS (
+                 SELECT 1 FROM entry e WHERE e.session_id = t.session_id AND e.thread_key = t.thread_key AND e.timestamp >= ?1))
+        SELECT tc.session_id, ce.timestamp AS at, d.path AS cwd,
+               json_extract(cb.input_json, iif(t.name = 'NotebookEdit', '$.notebook_path', '$.file_path')) AS file_path
+        FROM recent r
+        CROSS JOIN tool_call tc ON tc.session_id = r.session_id AND tc.thread_key = r.thread_key
+        CROSS JOIN edit_outcome o ON o.tool_call_id = tc.tool_call_id AND o.commit_id IS NULL
+        CROSS JOIN content_block cb ON cb.block_id = tc.call_block_id
+        CROSS JOIN entry ce ON ce.entry_id = cb.entry_id AND ce.timestamp >= ?1
+        CROSS JOIN tool t ON t.tool_id = tc.tool_id
+        LEFT JOIN directory d ON d.directory_id = ce.directory_id""", (since,)):
+        if r["at"] > out.get(r["session_id"], "") and in_work_tree(r["file_path"], r["cwd"]):
+            out[r["session_id"]] = r["at"]
+    return out
 
 
 def counts_by_session(conn):

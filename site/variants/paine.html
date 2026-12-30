@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Search Claude Code history before you ask again | Back Issue</title>
+  <meta name="description" content="Find past Claude Code answers on your Mac and branch from the passage you need. Join the Back Issue launch waitlist.">
+  <meta property="og:title" content="Search Claude Code history before you ask again | Back Issue">
+  <meta property="og:description" content="Find past Claude Code answers on your Mac and branch from the passage you need. Join the Back Issue launch waitlist.">
+  <meta property="og:site_name" content="Back Issue">
+  <meta name="theme-color" content="#faf6eb">
+  <meta property="og:type" content="website">
+  <link rel="stylesheet" href="variants.css">
+  <script defer src="waitlist.js"></script>
+</head>
+<body class="paine" id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast wrap">
+  <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span>Back Issue</a>
+  <nav aria-label="Main navigation"><a class="section-link" href="#proof">How it works</a><a href="#email">Join the waitlist ↗</a></nav>
+</header>
+<main class="wrap" id="main">
+  <section class="broadside" aria-labelledby="headline">
+    <p class="small kicker">Back Issue for Claude Code</p>
+    <h1 id="headline">Why pay for the same answer <em>twice?</em></h1>
+    <p class="dek">You paid Claude to find the bug on Friday. By Monday you remember the answer had something to do with a missing zero. Surely you ought to be able to look it up.</p>
+    <p class="dek">Back Issue keeps your Claude Code sessions in a searchable SQLite file on your Mac. Reading an old answer costs no new tokens.</p>
+    <form class="join" method="post">
+        <label for="email">Email me when Back Issue launches</label>
+        <div class="fields"><input type="email" id="email" name="email" autocomplete="email" required placeholder="you@example.com" aria-describedby="signup-note"><button type="submit" disabled>Join the waitlist →</button></div>
+        <input type="hidden" name="tag" value="back-issue-site">
+        <p class="hint" id="signup-note" role="status">Preview form · Release list pending setup.</p>
+        <noscript><p class="hint">Enable JavaScript to try the preview form.</p></noscript>
+      </form>
+  </section>
+  <section class="stories" id="proof" aria-label="How the archive helps with a real task">
+    <article><p class="small">Friday · The job</p><h2>Where did the zero go?</h2><p>An importer turned <code>02139</code> into <code>2139</code>. You gave Claude a Cambridge order to test. Its reply explained the integer conversion, and a passing test showed the fix.</p></article>
+    <article><p class="small">Monday · The question</p><h2>Does anyone remember why?</h2><p>Search for “Cambridge order.” The prompt and reply are there. Open the tool result and check the exact value before you change the script.</p><a class="sample-link" href="orders-sample.sqlite" download>Download sample database ↓</a></article>
+    <article><p class="small">Next run · The choice</p><h2>What about customer IDs?</h2><p>That’s a new question. Start a branch from the old reply, give Claude the new case, and spend the next run on the part you still need to solve.</p></article>
+  </section>
+  <details><summary>The idea behind this page</summary>
+    <p>In <cite>Common Sense</cite>, Thomas Paine asks readers to judge familiar arrangements by their own experience. Back Issue’s version is a question anyone who has misplaced a useful answer can settle for themselves. <a href="https://www.gutenberg.org/files/147/147-h/147-h.htm">Paine, <cite>Common Sense</cite></a></p>
+  </details>
+</main>
+<footer class="wrap"><span>Compare landing pages</span>
+  <nav aria-label="Landing page variants"><a href="locke.html">Daybook</a> <a href="civic.html">Freehold</a> <a href="paine.html" aria-current="page">Back Issue</a></nav>
+</footer>
+</body>
+</html>

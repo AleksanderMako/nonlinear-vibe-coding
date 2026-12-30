@@ -11,7 +11,7 @@ import os
 import re
 import uuid
 
-from . import config, db, labels, merge, prompts, providers, runs, summarize, terminal
+from . import config, db, labels, merge, permissions, prompts, providers, runs, summarize, terminal
 from .ids import is_session_id
 
 
@@ -128,9 +128,8 @@ MAX_ADD_DIRS = 8
 def session_dirs(conn, sid, cwd):
     """Directories the session has already worked in besides cwd, passed to claude as --add-dir.
 
-    A headless run cannot show the approval prompt an interactive session would, so reads and
-    commands outside its working directories are denied ("was blocked. For security, ..."). The
-    directories come from the session's own history: the cwd of its entries and the targets of
+    Without them a headless run is asked about, or denied ("was blocked. For security, ..."), reads
+    and commands in directories the session already used. The directories come from the session's own history: the cwd of its entries and the targets of
     `cd` in its Bash commands (absolute or ~ paths that exist). At most MAX_ADD_DIRS.
     """
     home = os.path.expanduser("~")
@@ -163,6 +162,8 @@ def _launch(conn, mgr, provider, *, sid, prompt_id, target, mode, model, preset,
     preset_argv = runs.preset_argv(conn, preset, provider.key)
     if target == "inline":
         need(provider, "headless")
+        if preset != "bypass" and permissions.enabled(conn) and hasattr(provider, "permission_argv"):
+            preset_argv = [*preset_argv, *provider.permission_argv(sid, permissions.adapter_env())]
         # "Default (your settings)": a resume without --model keeps the session's last model,
         # so the settings model is passed explicitly; model_requested stays NULL (= default).
         argv, sfmt, payload = provider.build_argv(mode, sid, prompt, model or settings_model(conn, cwd, provider),

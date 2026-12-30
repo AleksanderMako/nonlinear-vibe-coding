@@ -66,7 +66,8 @@ def test_0005_merges_machines_split_by_hostname(env):
     assert counts(c, "machine")["machine"] == 2
     c.close()
     assert migrate.migrate() == ["0005.machine-identity", "0006.context-usage", "0007.lean-fork", "0008.merge-back",
-                                 "0009.commit-link", "0010.outcome-labels", "0011.search-recall"]
+                                 "0009.commit-link", "0010.outcome-labels", "0011.search-recall",
+                                 "0012.permission-approval", "0013.attention-inbox"]
     c = db.connect()
     assert sorted(s["id"] for s in repo.list_sessions(c)) == before
     merged = counts(c, *n)

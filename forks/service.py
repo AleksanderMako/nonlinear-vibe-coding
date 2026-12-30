@@ -2,16 +2,16 @@
 
 1. recovery check (quick_check; damaged file moved aside; newest healthy backup copied in),
 2. migrations (yoyo), 3. restore the newest JSON export when the database had to be rebuilt
-from nothing, 4. instance registration + heartbeat, 5. legacy import (once), 6. scheduler:
-full scan, fork detection, backup when due. Shutdown (window closed, SIGTERM, Ctrl-C) goes
-through Service.stop: scheduler stopped, this instance's runs terminated (runs.terminate_all),
-instance row marked stopped. Nothing of the app outlives a clean stop.
+from nothing, 4. instance registration + heartbeat, 5. legacy import (once), first use of
+the inbox (once), 6. scheduler: full scan, fork detection, backup when due. Shutdown (window
+closed, SIGTERM, Ctrl-C) goes through Service.stop: scheduler stopped, this instance's runs
+terminated (runs.terminate_all), instance row marked stopped. Nothing of the app outlives a clean stop.
 """
 import atexit
 import os
 import threading
 
-from . import config, db, legacy, migrate, providers, runs
+from . import config, db, inbox, legacy, migrate, providers, runs
 from .ingest import files
 from .ingest.scheduler import Scheduler
 from .instance import Instance
@@ -86,6 +86,7 @@ class Service:
             self.instance.register(conn)
             self.runs = runs.RunManager(self.instance.instance_id)
             self.startup["legacy"] = legacy.import_legacy(conn)
+            inbox.start(conn)   # docs/features/review-fixes.md section 7
         finally:
             conn.close()
         self.scheduler = Scheduler(self.runs)

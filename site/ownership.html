@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Treeline — Keep and search your Claude Code session history</title>
+  <meta name="description" content="Keep the work you paid for. Treeline archives Claude Code prompts, replies, tool results, and token usage in a searchable SQLite file on your Mac. Join the release waitlist.">
+  <meta property="og:title" content="The work you pay for should be yours to keep.">
+  <meta property="og:description" content="Treeline gives you a local, searchable record of the work behind your Claude Code scripts.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#f6f2e8">
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f6f2e8; --ink: #20231f; --muted: #555a52; --blue: #233fa6;
+      --rule: #b8b9aa; --sheet: #fffaf0; --mono: ui-monospace, Menlo, Consolas, monospace;
+      --serif: Georgia, 'Times New Roman', serif;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    .wrap { width: min(90%, 1220px); margin-inline: auto; }
+    a { color: inherit; text-underline-offset: .2em; }
+    a:hover { color: var(--blue); }
+    :focus-visible { outline: 3px solid #a94823; outline-offset: 4px; }
+    .skip { position: absolute; left: 12px; top: -100px; padding: 8px; background: white; z-index: 4; }
+    .skip:focus { top: 8px; }
+    header, nav, footer, .brand, .receipt-meta, .stub, .stub a { display: flex; align-items: center; }
+    header, footer, .receipt-meta, .stub { justify-content: space-between; gap: 12px; }
+    header { min-height: 76px; border-bottom: 3px double var(--ink); }
+    .brand { gap: 9px; font: 700 32px/1 var(--serif); letter-spacing: -.07em; text-decoration: none; }
+    .brand i { width: 26px; height: 28px; background: var(--ink); clip-path: polygon(50% 0, 85% 38%, 67% 38%, 98% 70%, 75% 70%, 100% 88%, 57% 88%, 57% 100%, 43% 100%, 43% 88%, 0 88%, 25% 70%, 2% 70%, 33% 38%, 15% 38%); }
+    nav { gap: 28px; font-size: 14px; font-weight: 650; }
+    nav a { text-decoration: none; }
+    nav a:hover { text-decoration: underline; }
+    .hero { display: grid; grid-template-columns: 1.04fr 1fr; gap: clamp(32px, 5.5vw, 86px); align-items: center; padding-block: clamp(42px, 4.6vw, 70px); }
+    .hero > *, .tests > * { min-width: 0; }
+    h1, h2, h3, p, figure, pre, dl, dd { margin: 0; }
+    .kicker, .small { font: 650 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .085em; }
+    .kicker { display: flex; align-items: center; gap: 10px; color: var(--blue); margin-bottom: 17px; }
+    .kicker::before { content: ''; width: 26px; height: 3px; background: currentColor; }
+    h1, .tests h2 { font-family: var(--serif); font-weight: 500; letter-spacing: -.065em; line-height: 1.015; text-wrap: balance; }
+    h1 { font-size: clamp(50px, 5.4vw, 79px); }
+    h1 em { color: var(--blue); }
+    .lede { font: 400 clamp(18px, 1.45vw, 21px)/1.46 var(--serif); max-width: 43ch; margin-block: 20px 12px; }
+    .product { max-width: 53ch; color: var(--muted); }
+    .join { margin-top: 26px; max-width: 470px; }
+    .join label { display: block; font-size: 14px; font-weight: 650; margin-bottom: 7px; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; }
+    input, button { min-height: 46px; border-radius: 2px; font: inherit; }
+    input { flex: 1 1 155px; min-width: 0; padding: 10px 13px; border: 1px solid #96998a; background: #fffcf4; color: var(--ink); }
+    button { border: 1px solid var(--blue); padding: 9px 16px; background: var(--blue); color: white; font-weight: 650; cursor: pointer; }
+    button:hover { background: #172f88; }
+    .hint { font-size: 12px; margin-top: 8px; color: var(--muted); }
+    .plate { position: relative; isolation: isolate; padding: clamp(28px, 4.3vw, 62px) clamp(23px, 3.6vw, 54px); background: #223c84; color: #252923; }
+    .plate::before { content: ''; position: absolute; z-index: -1; inset: 0; opacity: .42; background-image: radial-gradient(circle, #abb9da .8px, transparent 1px); background-size: 7px 7px; }
+    .receipt { position: relative; padding: 23px clamp(17px, 2.05vw, 30px) 12px; background: var(--sheet); box-shadow: 6px 6px 0 #101f47a6; }
+    .receipt::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 7px; background: linear-gradient(135deg, var(--sheet) 25%, transparent 26%) 0 0 / 14px 14px repeat-x, linear-gradient(225deg, var(--sheet) 25%, transparent 26%) 0 0 / 14px 14px repeat-x; }
+    .receipt-meta { border-bottom: 2px solid var(--ink); padding-bottom: 12px; font: 10px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .07em; }
+    .receipt-meta strong { color: var(--blue); }
+    .receipt h2 { font: 700 clamp(25px, 2.5vw, 38px)/1.05 var(--serif); letter-spacing: -.055em; margin-block: 16px 12px; }
+    .receipt dl > div { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 9px 0; border-top: 1px solid #d0cfc0; }
+    dt { font: 600 10px/1.6 var(--mono); letter-spacing: .02em; text-transform: uppercase; color: #55594c; }
+    dd { font-size: 14px; overflow-wrap: anywhere; }
+    dd code, details code { font: .9em/1.5 var(--mono); }
+    .highlight { background: #efe39e; padding: 1px 3px; }
+    .stub { margin-top: 10px; padding-top: 14px; border-top: 1px dashed #96998a; flex-wrap: wrap; }
+    .stamp { font: 800 14px/1.3 var(--mono); letter-spacing: .02em; text-transform: uppercase; transform: rotate(-5deg); color: #963b28; border: 3px double currentColor; padding: 1px 5px; }
+    .stub a { gap: 5px; color: var(--blue); font: 600 12px/1.4 var(--mono); }
+    .tests { border-top: 3px double var(--ink); display: grid; grid-template-columns: .82fr 1.18fr; gap: clamp(28px, 6vw, 94px); padding-block: clamp(36px, 4.5vw, 68px); }
+    .tests h2 { font-size: clamp(35px, 3.7vw, 54px); max-width: 15ch; }
+    .tests .explain { color: var(--muted); margin-top: 16px; max-width: 36ch; }
+    .answers { counter-reset: question; }
+    .answers article { position: relative; counter-increment: question; padding-left: 38px; }
+    .answers article::before { content: counter(question, upper-roman) '.'; position: absolute; left: 0; top: 4px; color: var(--blue); font: italic 15px/1.4 var(--serif); }
+    .answers article + article { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 16px; }
+    .answers article + article::before { top: 20px; }
+    h3 { font: bold 22px/1.25 var(--serif); letter-spacing: -.035em; }
+    .answers p { color: var(--muted); margin-top: 5px; }
+    .note { border-top: 1px solid var(--rule); padding-block: 16px; }
+    summary { cursor: pointer; font-weight: 650; }
+    details p { max-width: 78ch; margin: 10px 0 5px; color: var(--muted); }
+    details p a { color: var(--blue); }
+    footer { padding-block: 18px 28px; border-top: 3px double var(--ink); font-size: 14px; }
+    footer .brand { font-size: 22px; }
+    @media (max-width: 800px) {
+      .hero { grid-template-columns: 1fr; }
+      .plate { width: 100%; max-width: 580px; }
+      .tests { grid-template-columns: 1fr; }
+      .tests h2 { max-width: none; }
+    }
+    @media (max-width: 500px) {
+      header { min-height: 62px; }
+      nav .more { display: none; }
+      .hero { padding-block: 32px; gap: 30px; }
+      h1 { font-size: clamp(46px, 12vw, 59px); }
+      .plate { padding: 26px 15px 31px; }
+      .receipt dl > div { grid-template-columns: 62px 1fr; }
+      .receipt-meta { gap: 5px; font-size: 9px; }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap">
+    <a class="brand" href="#top"><i aria-hidden="true"></i>Treeline</a>
+    <nav aria-label="Main navigation"><a class="more" href="#archive">Inside the archive</a><a href="#email">Join the waitlist ↗</a></nav>
+  </header>
+  <main class="wrap" id="main">
+    <div class="hero">
+      <section aria-labelledby="headline">
+        <p class="kicker">A local Claude Code session archive</p>
+        <h1 id="headline">The work you pay for should be <em>yours to keep.</em></h1>
+        <p class="lede">You hire Claude to write a script. Six months later, someone asks why it treats ZIP codes as text. You kept the script. You should have the answer, too.</p>
+        <p class="product">Treeline saves your prompts, Claude’s replies, and the tool results in a searchable SQLite file on your Mac. You decide how long to keep the record and what to build from it.</p>
+        <!-- Set action to the release owner's confirmed Buttondown embed URL before publishing. -->
+        <form class="join" id="waitlist" method="post">
+          <label for="email">Email me when Treeline launches</label>
+          <div class="row"><input type="email" id="email" name="email" autocomplete="email" placeholder="you@example.com" required aria-describedby="signup-note"><button type="submit" disabled>Join the waitlist →</button></div>
+          <input type="hidden" name="tag" value="treeline-site">
+          <p class="hint" id="signup-note" role="status">Preview form · The release list is pending setup.</p>
+          <noscript><p class="hint">JavaScript is required to enable signup on this preview.</p></noscript>
+        </form>
+      </section>
+      <figure class="plate" aria-labelledby="record-title">
+        <div class="receipt">
+          <div class="receipt-meta"><strong>Sample session</strong><span>Claude Code / Python</span></div>
+          <h2 id="record-title">The ZIP code fix</h2>
+          <dl id="record">
+            <div><dt>Prompt</dt><dd>Convert our orders CSV to JSON. Keep the ZIP codes exactly as entered.</dd></div>
+            <div><dt>Reply</dt><dd>Converting <code>02139</code> to an integer dropped the first zero. I kept the field as text.</dd></div>
+            <div><dt>Script</dt><dd><code>order["zip"] = row["zip"]</code></dd></div>
+            <div><dt>Test result</dt><dd><code class="highlight">PASS · "02139" → "02139"</code></dd></div>
+            <div><dt>Tokens</dt><dd>1,240 input · 286 output</dd></div>
+          </dl>
+          <div class="stub"><span class="stamp">Owner’s copy</span><a id="download" hidden download="treeline-zip-code-session.txt">Save sample (.txt) ↓</a></div>
+        </div>
+      </figure>
+    </div>
+    <section class="tests" id="archive" aria-labelledby="test-title">
+      <div><h2 id="test-title">What makes the record yours?</h2>
+        <p class="explain">Suppose you stopped using Treeline tomorrow. You could still open the database in a SQLite browser and read the work you did today.</p>
+      </div>
+      <div class="answers">
+        <article><h3>You hold the copy.</h3><p>Treeline reads the transcripts Claude Code already writes, including terminal sessions. Once captured, the prompts, replies, and tool calls stay in your archive even if the original transcript disappears.</p></article>
+        <article><h3>You can check the account.</h3><p>Look up “ZIP codes” to find the instruction and the reply it produced. Inspect the tool result, input and output token counts, and any cost Claude Code reported. You can enable full-text search over tool output, too.</p></article>
+        <article><h3>You choose where the work goes next.</h3><p>Highlight the reply about the missing zero and start a Claude Code branch to check customer IDs for the same bug. Bring the finding back into the original session when you’re ready.</p></article>
+      </div>
+    </section>
+    <details class="note">
+      <summary>Why we care about ownership</summary>
+      <p>When you commission a piece of work, you put something of your own into it. You set the problem, supply examples, test the result, and pay for the run. We think that gives you good reason to keep the working papers. This is our application of an old idea about labor and property. <a href="https://www.gutenberg.org/files/7370/7370-h/7370-h.htm#chap05">Locke, <cite>Second Treatise</cite>, chapter V</a></p>
+      <p>There is also the question of whose permission you need. In the civic republican tradition, independence means freedom from another’s discretionary power. For an archive, that suggests a simple design choice. Give the person who did the work a copy they can read with tools of their choosing. <a href="https://plato.stanford.edu/entries/republicanism/">Stanford Encyclopedia of Philosophy, “Republicanism”</a></p>
+    </details>
+  </main>
+  <footer class="wrap"><a class="brand" href="#top">Treeline</a><a href="#email">Join the release waitlist ↑</a></footer>
+  <script type="text/plain" id="sample-script">
+import csv
+import json
+import sys
+
+orders = []
+for row in csv.DictReader(sys.stdin):
+    order = {"id": int(row["id"])}
+    order["zip"] = row["zip"]
+    orders.append(order)
+
+json.dump(orders, sys.stdout, indent=2)
+  </script>
+  <script>
+    const recordLines = Array.from(document.querySelectorAll('#record > div'), row => {
+      return row.querySelector('dt').textContent + '\n' + row.querySelector('dd').textContent;
+    });
+    const script = document.getElementById('sample-script').textContent.trim();
+    const sample = ['Treeline sample session', document.getElementById('record-title').textContent, ...recordLines, 'orders.py\n' + script].join('\n\n');
+    const downloadLink = document.getElementById('download');
+    downloadLink.href = 'data:text/plain;charset=utf-8,' + encodeURIComponent(sample + '\n');
+    downloadLink.hidden = false;
+
+    const form = document.getElementById('waitlist');
+    const note = document.getElementById('signup-note');
+    if (form.hasAttribute('action') && form.getAttribute('action').trim()) {
+      note.textContent = 'Release notification via Buttondown.';
+    } else {
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        note.textContent = 'This is a preview. Your email stayed in this browser.';
+      });
+    }
+    form.querySelector('button').disabled = false;
+  </script>
+</body>
+</html>

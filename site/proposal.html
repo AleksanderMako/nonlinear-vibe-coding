@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Treeline — A local, searchable Claude Code session archive</title>
+  <meta name="description" content="Save Claude Code prompts, replies, tool results, and token usage in SQLite on your Mac. Search past sessions, branch from a reply, and join the Treeline release waitlist.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Treeline — Keep the work behind your tokens">
+  <meta property="og:description" content="A local archive for your Claude Code sessions. Find the answer you already paid for and pick up from the exact passage. Join the release waitlist.">
+  <meta name="theme-color" content="#f7f6ef">
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f7f6ef; --ink: #19392e; --pine: #1c4837; --muted: #53675b;
+      --line: #c8cec0; --lime: #d6f19c; --mono: ui-monospace, Menlo, Consolas, monospace;
+      --serif: Georgia, 'Times New Roman', serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+    .wrap { width: min(1240px, 90%); margin-inline: auto; }
+    a { color: inherit; text-underline-offset: 4px; }
+    :focus-visible { outline: 3px solid #957019; outline-offset: 4px; }
+    .skip { position: absolute; top: -5rem; background: white; padding: .5rem 1rem; z-index: 3; }
+    .skip:focus { top: 0; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 78px; border-bottom: 1px solid var(--line); }
+    .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font: bold 30px/1 var(--serif); letter-spacing: -1.8px; }
+    .mark { width: 30px; height: 29px; display: inline-block; background: var(--pine); clip-path: polygon(50% 0,81% 38%,63% 38%,91% 65%,71% 65%,100% 89%,56% 89%,56% 100%,44% 100%,44% 89%,0 89%,29% 65%,9% 65%,37% 38%,19% 38%); }
+    nav { display: flex; align-items: center; gap: clamp(16px, 2.9vw, 44px); font-size: 14px; font-weight: 550; }
+    nav a { text-decoration: none; }
+    nav a:hover, footer a:hover { text-decoration: underline; }
+    nav .nav-cta { border: 1px solid #879988; padding: 7px 15px; border-radius: 5px; }
+    .hero { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(32px, 5vw, 84px); align-items: center; padding-block: clamp(45px, 6vw, 88px); }
+    .hero > * { min-width: 0; }
+    .micro { font: 600 11px/1.4 var(--mono); letter-spacing: .10em; text-transform: uppercase; }
+    .kicker { display: flex; align-items: center; gap: 9px; margin: 0 0 23px; }
+    .kicker::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #789047; }
+    h1, h2, h3, p, figure { margin: 0; }
+    h1, h2 { font-family: var(--serif); font-weight: 400; }
+    h1 { font-size: clamp(58px, 6.05vw, 89px); line-height: .99; letter-spacing: -.062em; }
+    h1 em { color: #507044; }
+    .intro { max-width: 43ch; margin: 24px 0 25px; color: var(--muted); font-size: clamp(17px, 1.4vw, 20px); line-height: 1.5; }
+    .join { max-width: 465px; scroll-margin-top: 24px; }
+    .join label { display: block; margin-bottom: 8px; font-weight: 600; font-size: 14px; }
+    .form-row { display: flex; gap: 7px; flex-wrap: wrap; }
+    input[type=email], button { font: inherit; border-radius: 5px; min-height: 47px; }
+    input[type=email] { flex: 1 1 165px; min-width: 0; color: var(--ink); background: #fffef8; padding: 9px 13px; border: 1px solid #8e9e8b; }
+    button { cursor: pointer; border: 1px solid var(--pine); background: var(--pine); color: white; padding: 9px 16px; font-weight: 600; }
+    button:hover { background: #103527; }
+    .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
+    .specimen { isolation: isolate; position: relative; overflow: hidden; display: grid; align-content: center; min-height: 430px; padding: clamp(22px, 3.4vw, 52px); background: #dce4ce; border: 1px solid #b9c6af; border-radius: 9px; }
+    .specimen::before { content: ''; position: absolute; z-index: -1; inset: -55% -45%; background: repeating-radial-gradient(ellipse at 90% 54%, transparent 0 9px, #84997655 9.3px 10px, transparent 10.4px 16px); transform: rotate(-19deg); }
+    .folder-tab { justify-self: start; padding: 10px 24px 8px 14px; background: #254c3b; color: var(--lime); border-radius: 7px 20px 0 0; font: 11px/1.2 var(--mono); }
+    .record { background: #fcfbf3; border: 1px solid #708870; border-top: 3px solid #254c3b; border-radius: 0 7px 7px 7px; box-shadow: 4px 5px 0 #9bad906b, 0 12px 28px #33482c1c; }
+    .record-head { padding: 18px 21px 12px; }
+    .record-head h2 { font: 600 clamp(18px, 1.8vw, 25px)/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: -.045em; }
+    .switch { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .sr { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+    .tabs { display: flex; padding-inline: 17px; gap: 14px; border-bottom: 1px solid #d5daca; }
+    .tabs label { cursor: pointer; padding: 7px 2px; font: 12px/1.5 var(--mono); color: #58695c; border-bottom: 2px solid transparent; }
+    #transcript:checked ~ .tabs [for=transcript], #branch:checked ~ .tabs [for=branch], #usage:checked ~ .tabs [for=usage] { color: var(--pine); font-weight: bold; border-color: var(--pine); }
+    #transcript:focus-visible ~ .tabs [for=transcript], #branch:focus-visible ~ .tabs [for=branch], #usage:focus-visible ~ .tabs [for=usage] { outline: 2px solid #957019; }
+    .pane { display: none; padding: 18px 21px; min-height: 208px; font-size: 14px; line-height: 1.45; }
+    #transcript:checked ~ .views .transcript, #branch:checked ~ .views .branch, #usage:checked ~ .views .usage { display: block; }
+    .entry { position: relative; margin-left: 4px; padding: 0 0 11px 16px; border-left: 1px solid #b0bea9; }
+    .entry:last-child { border-left-color: transparent; padding-bottom: 0; }
+    .entry::before { content: ''; position: absolute; width: 7px; height: 7px; border: 1px solid #537053; border-radius: 50%; background: #fcfbf3; left: -5px; top: 3px; }
+    .entry:first-child::before { background: var(--pine); }
+    .entry b, .branch b { display: block; font: 600 10px/1.4 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: #4e6852; margin-bottom: 3px; }
+    .entry code { font: 12px/1.5 var(--mono); }
+    mark { color: inherit; background: #e0edb5; padding: 0 2px; }
+    .branch p + p { margin-top: 11px; }
+    .branch p:nth-child(2) { border-left: 2px solid #9db27a; padding-left: 14px; margin-left: 10px; }
+    .usage dl { display: grid; grid-template-columns: 1fr auto; margin: 0; }
+    .usage dt, .usage dd { border-bottom: 1px solid #d5daca; padding: 6px 0; }
+    .usage dd { margin: 0; font-family: var(--mono); text-align: right; }
+    .record-foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; background: #eff1e6; border-top: 1px solid #d5daca; padding: 9px 18px; border-radius: 0 0 7px 7px; font: 11px/1.4 var(--mono); color: #4f6254; }
+    .record-foot span:first-child::before { content: '●'; margin-right: 6px; color: #5d7c40; }
+    .workflow { padding: clamp(40px, 5vw, 74px) 0; border-block: 1px solid var(--line); }
+    .section-title { font-size: clamp(34px, 3.7vw, 52px); letter-spacing: -.05em; line-height: 1.08; }
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(22px, 3.5vw, 54px); margin-top: 32px; }
+    .step + .step { border-left: 1px solid var(--line); padding-left: clamp(22px, 3vw, 42px); }
+    .stamp { display: inline-grid; place-items: center; width: 36px; height: 36px; margin-bottom: 14px; border: 1px solid #bdc9b4; background: #e9eddf; border-radius: 8px; font: 20px/1 var(--mono); color: var(--pine); }
+    .step h3 { font: 600 21px/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; letter-spacing: -.035em; }
+    .step p, details p { color: var(--muted); margin-top: 9px; }
+    .faq { display: grid; grid-template-columns: .8fr 1.2fr; gap: 32px; padding-block: clamp(40px, 5vw, 74px); }
+    details { border-bottom: 1px solid var(--line); padding: 14px 0; }
+    details:first-child { border-top: 1px solid var(--line); }
+    summary { cursor: pointer; font-weight: 600; }
+    details p { max-width: 64ch; }
+    footer { border-top: 1px solid var(--line); padding-block: 20px 28px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    footer .brand { font-size: 21px; }
+    footer .mark { width: 20px; height: 20px; }
+    footer > a:last-child { font-size: 14px; }
+    @media (max-width: 900px) {
+      .hero { gap: 25px; }
+      .specimen { padding: 20px; }
+      .pane { min-height: 225px; }
+    }
+    @media (max-width: 740px) {
+      .top { min-height: 65px; }
+      nav a:not(.nav-cta) { display: none; }
+      .hero, .faq { grid-template-columns: 1fr; }
+      .hero { gap: 32px; }
+      .intro { margin-block: 18px 20px; }
+      .specimen { min-height: 0; padding: 28px clamp(14px, 5vw, 46px); }
+      .pane { min-height: 204px; }
+      .steps { grid-template-columns: 1fr; gap: 24px; }
+      .step + .step { border-left: 0; border-top: 1px solid var(--line); padding: 22px 0 0; }
+      .stamp { float: left; margin: 0 14px 0 0; }
+      .step h3, .step p { margin-left: 50px; }
+    }
+    @media (max-width: 380px) {
+      h1 { font-size: 52px; }
+      .form-row > * { flex: 1 1 100%; }
+      .tabs { gap: 10px; }
+      .record-head, .pane { padding-inline: 14px; }
+    }
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap top">
+    <a class="brand" href="#top" aria-label="Treeline home"><span class="mark" aria-hidden="true"></span>Treeline</a>
+    <nav aria-label="Main navigation">
+      <a href="#workflow">How it works</a><a href="#questions">FAQ</a><a class="nav-cta" href="#email">Join waitlist <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main id="main" class="wrap">
+    <div class="hero">
+      <section aria-labelledby="headline">
+        <p class="micro kicker">Local Claude Code session archive</p>
+        <h1 id="headline">Keep the work<br><em>behind your tokens.</em></h1>
+        <p class="intro">Treeline saves your Claude Code prompts, replies, and tool results in a searchable SQLite file on your Mac. Find the answer you remember and start a new thread right from that passage.</p>
+        <form class="join" id="waitlist" method="post">
+          <label for="email">Email me when Treeline launches</label>
+          <div class="form-row">
+            <input id="email" type="email" autocomplete="email" required placeholder="you@example.com" aria-describedby="signup-note">
+            <button type="submit" disabled>Join the waitlist <span aria-hidden="true">→</span></button>
+          </div>
+          <input type="hidden" name="tag" value="treeline-site">
+          <noscript><p class="hint">Enable JavaScript to use the signup form.</p></noscript>
+          <p class="hint" id="signup-note" role="status">Preview form. Signup opens when the release list is connected.</p>
+        </form>
+      </section>
+      <figure class="specimen" aria-labelledby="sample-title">
+        <figcaption class="folder-tab">Sample session / import-worker</figcaption>
+        <div class="record">
+          <div class="record-head"><h2 id="sample-title">The duplicate import</h2></div>
+          <fieldset class="switch">
+            <legend class="sr">Explore the sample session</legend>
+            <input class="sr" type="radio" name="view" id="transcript" checked>
+            <input class="sr" type="radio" name="view" id="branch">
+            <input class="sr" type="radio" name="view" id="usage">
+            <div class="tabs">
+              <label for="transcript">Transcript</label><label for="branch">Branch</label><label for="usage">Token usage</label>
+            </div>
+            <div class="views">
+              <div class="pane transcript">
+                <div class="entry"><b>You</b>Why did the same file import twice?</div>
+                <div class="entry"><b>Tool result · worker.log</b><code>09:41 job_84 retry after timeout</code></div>
+                <div class="entry"><b>Claude</b>The worker saved the rows, then timed out. <mark>The retry inserted them again.</mark></div>
+              </div>
+              <div class="pane branch">
+                <p><b>Selected passage</b>“The retry inserted them again.”</p>
+                <p><b>Fork from here</b>Can we key each row by source file and row number?</p>
+                <p><b>Finding queued for the parent</b>A unique key makes the retry safe to repeat.</p>
+              </div>
+              <div class="pane usage">
+                <dl><dt>Input tokens</dt><dd>2,400</dd><dt>Cache reads</dt><dd>18,000</dd><dt>Cache writes</dt><dd>4,000</dd><dt>Output tokens</dt><dd>860</dd><dt>Reported cost</dt><dd>$0.04</dd></dl>
+              </div>
+            </div>
+          </fieldset>
+          <div class="record-foot"><span>Archived locally</span><span>forks.db</span></div>
+        </div>
+      </figure>
+    </div>
+    <section class="workflow" id="workflow" aria-labelledby="workflow-title">
+      <h2 class="section-title" id="workflow-title">Put yesterday’s session back to work.</h2>
+      <div class="steps">
+        <article class="step"><span class="stamp" aria-hidden="true">▤</span><h3>Keep a local copy</h3><p>Treeline reads the transcripts Claude Code writes, including sessions started in your terminal. Once captured, a session stays readable even if its original file disappears.</p></article>
+        <article class="step"><span class="stamp" aria-hidden="true">⌕</span><h3>Find the exact exchange</h3><p>Search across projects for a phrase you remember. Each reply comes with the prompt that led to it. Turn on tool-output indexing to find a log line or command result, too.</p></article>
+        <article class="step"><span class="stamp" aria-hidden="true">⑂</span><h3>Try the other idea</h3><p>Highlight a reply and fork there. A lean fork can carry a summary of a long session. When a branch pays off, queue its finding for the parent’s next prompt.</p></article>
+      </div>
+    </section>
+    <section class="faq" id="questions" aria-labelledby="faq-title">
+      <h2 class="section-title" id="faq-title">Inside the archive</h2>
+      <div>
+        <details open><summary>Which token counts can I inspect?</summary><p>Treeline records the usage Claude Code reports, including input tokens, output tokens, cache reads, and cache writes. You can inspect context size, compactions, and reported cost alongside the session, or query the underlying SQLite database yourself.</p></details>
+        <details><summary>Where do my sessions live?</summary><p>Treeline keeps the archive and its backups on your Mac. You can browse captured sessions offline. Sending a follow-up or generating a summary uses your installed Claude Code CLI and its configured provider.</p></details>
+        <details><summary>Can I search my Codex sessions too?</summary><p>Yes. Treeline also reads local Codex transcripts, so you can browse their prompts and replies and search them alongside Claude Code sessions. Forking and merging are available for Claude Code.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><span class="mark" aria-hidden="true"></span>Treeline</a>
+    <a href="#email">Join the release waitlist <span aria-hidden="true">↑</span></a>
+  </footer>
+  <script>
+    // Supply the release owner's confirmed Buttondown embed URL to activate signup.
+    const waitlistEndpoint = '';
+    const form = document.getElementById('waitlist');
+    const note = document.getElementById('signup-note');
+    form.querySelector('button').disabled = false;
+    if (waitlistEndpoint) {
+      form.action = waitlistEndpoint;
+      form.querySelector('input[type=email]').name = 'email';
+      note.textContent = 'Release notification via Buttondown.';
+    } else {
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        note.textContent = 'This preview did not send your email. Signup opens when the release list is connected.';
+      });
+    }
+  </script>
+</body>
+</html>

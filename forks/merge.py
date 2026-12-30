@@ -226,6 +226,12 @@ def listing(conn, sid):
     return out
 
 
+def pending(conn):
+    """Every pending merge into an existing session, newest first."""
+    return [_merge_dict(conn, r) for r in conn.execute("""SELECT m.* FROM merge m JOIN session s ON s.session_id = m.parent_session_id
+                                                          WHERE m.status = 'pending' ORDER BY m.created_at DESC, m.merge_id DESC""")]
+
+
 _STATE_SQL = """
 SELECT s.session_id,
        (SELECT count(*) FROM merge m WHERE m.parent_session_id = s.session_id AND m.status = 'pending') AS pending,

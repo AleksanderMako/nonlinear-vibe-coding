@@ -1,9 +1,11 @@
 """Claude Code adapter, runner side (design §11.5): argv, stream-json in/out, terminal launches.
 
 Headless runs:
-  claude -p --{session-id|resume} <id> --output-format stream-json --verbose [--model M] <preset argv> [--add-dir D...] -- "<prompt>"
+  claude -p --{session-id|resume} <id> --output-format stream-json --verbose [--model M] <preset argv>
+    [--mcp-config <json> --permission-prompt-tool <tool>] [--add-dir D...] -- "<prompt>"
+The permission flags (docs/features/permission-approval.md) make the CLI ask the app instead of denying.
 --add-dir: directories the session already worked in (actions.session_dirs), so a headless resume may
-read and run there; it cannot show the approval prompt an interactive session would.
+read and run there without asking.
 With images the prompt goes on stdin as a stream-json user message (--input-format stream-json).
 Verified event fields (claude 2.1.326): system/init {session_id, model, claude_code_version};
 result {subtype, is_error, total_cost_usd, duration_ms, duration_api_ms, num_turns, result}.
@@ -13,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import sys
 
 from ...prompts import build_prompt  # noqa: F401 - the fork_quote_v1 template lives in the core now
 from ...terminal import launch_terminal, launch_warp, sh_quote  # noqa: F401 - terminal launching is core
@@ -20,6 +23,7 @@ from ...terminal import launch_terminal, launch_warp, sh_quote  # noqa: F401 - t
 MODEL_RE = re.compile(r"^[A-Za-z0-9.\-_\[\]]{1,64}$")
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 IMAGE_MAX_B64 = 8 * 1024 * 1024
+PERMISSION_SERVER, PERMISSION_TOOL = "forks_permissions", "approve"
 
 
 def find_claude():
@@ -70,6 +74,14 @@ def build_argv(mode, session_id, prompt, model, preset_argv, image_blocks, execu
         return argv, "stream-json", payload
     argv += ["--", prompt]  # '--' keeps the prompt from being read as a value of a list-valued flag
     return argv, None, None
+
+
+def permission_argv(session_id, env):
+    """--mcp-config is variadic, so it never comes last. --permission-prompt-tool is not in `claude --help`."""
+    shim = {"command": sys.executable, "env": env,   # -P: never import from the run's cwd
+            "args": ["-P", "-m", "forks.providers.claude_code.permission_shim", "--session", session_id]}
+    return ["--mcp-config", json.dumps({"mcpServers": {PERMISSION_SERVER: shim}}),
+            "--permission-prompt-tool", f"mcp__{PERMISSION_SERVER}__{PERMISSION_TOOL}"]
 
 
 def interactive_argv(mode, session_id, model, add_dirs=()):

@@ -10,11 +10,13 @@ import json
 import os
 import re
 import signal
+import socket
 import sys
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from forks import actions, commits, db, labels, merge, providers, repo, summarize
+from forks import actions, commits, db, inbox, labels, merge, permissions, providers, repo, summarize
 from forks.ids import is_session_id
 from forks.service import Service
 
@@ -24,7 +26,9 @@ SHA_RE = re.compile(r"^/api/attachment/([0-9a-f]{64})$")
 SETTING_KEYS = {"default_model", "default_preset", "default_launch", "ui_defaults_migrated", "index_tool_output",
                 "context_windows",   # {"<model name or substring>": tokens, "default": tokens} or null (built-in windows)
                 "lean_summarizer", "lean_summary_model",   # docs/features/lean-fork.md: registry key / model, or null
-                "default_provider"}                        # docs/features/provider-interface.md: a registered key, or null
+                "default_provider",                        # docs/features/provider-interface.md: a registered key, or null
+                "permission_prompts", "permission_timeout_s",   # docs/features/permission-approval.md
+                "inbox_notify"}                                  # docs/features/attention-inbox.md
 
 SERVICE = None
 
@@ -63,7 +67,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def send_bytes(self, data, ctype, cache="max-age=3600"):
         self.send_response(200)
@@ -72,6 +77,41 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(data)
+
+    # -------------------------------------------------------------- who may ask (04-interface.md §2)
+    def parse_request(self):
+        """Refuse foreign hosts and origins here: every method passes through before its do_* runs."""
+        if not super().parse_request():
+            return False
+        error = self._refusal()
+        if error:
+            self.send_json({"error": error}, 403)
+            self._discard_body()
+        return not error
+
+    def _refusal(self):
+        port = self.server.server_address[1]
+        allowed = {f"{h}:{port}" for h in ("127.0.0.1", "localhost", "[::1]")}
+        hosts = self.headers.get_all("Host") if self.headers else None   # HTTP/0.9: headers is a plain {}
+        if not hosts or any(h.strip().lower() not in allowed for h in hosts):
+            return "host not allowed"
+        if self.command not in ("GET", "HEAD"):
+            origins = {f"http://{h}" for h in allowed}
+            if any(o.strip().lower() not in origins for o in self.headers.get_all("Origin", [])):
+                return "cross-origin request refused"
+        return None
+
+    def _discard_body(self):
+        """Closing with unread input resets the connection, and the client may then never see the 403."""
+        deadline = time.monotonic() + 2
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            while (left := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(left)
+                if not self.connection.recv(65536):
+                    break
+        except OSError:
+            pass
 
     def _guard(self, fn):
         try:
@@ -192,6 +232,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(merge.listing(conn, _session_id_from(conn, q)))
             if u.path == "/api/label":    # docs/features/outcome-labels.md
                 return self.send_json(labels.detail(conn, q.get("id", [""])[0]))
+            if u.path in ("/api/permissions", "/api/permission/rules"):   # docs/features/permission-approval.md
+                sid = parse_qs(u.query, keep_blank_values=True).get("session", [None])[0]
+                if u.path == "/api/permission/rules":
+                    return self.send_json(permissions.rules(conn, sid))
+                return self.send_json(permissions.pending(conn) if sid is None else permissions.for_session(conn, sid))
+            if u.path == "/api/inbox":   # docs/features/attention-inbox.md
+                return self.send_json(inbox.listing(conn))
             if u.path == "/api/costs":
                 return self.send_json(repo.costs(conn, _session_id_from(conn, q)))
             if u.path == "/api/runs":
@@ -240,6 +287,12 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(merge.dismiss(conn, body))
             if u.path == "/api/label":    # docs/features/outcome-labels.md
                 return self.send_json(labels.set_label(conn, body))
+            if u.path == "/api/permission/answer":   # docs/features/permission-approval.md
+                return self.send_json(permissions.answer(conn, body))
+            if u.path == "/api/permission/rule/delete":
+                return self.send_json(permissions.delete_rule(conn, body))
+            if u.path == "/api/inbox/dismiss":   # docs/features/attention-inbox.md
+                return self.send_json(inbox.dismiss(conn, body))
             if u.path == "/api/thread/open":
                 return self.send_json(actions.open_in_terminal(conn, mgr, body))
             if u.path == "/api/search/pick":   # docs/features/search-recall.md: a hit was opened
@@ -272,6 +325,8 @@ class Handler(SimpleHTTPRequestHandler):
                 dp = body.get("default_provider")
                 if dp is not None and (not isinstance(dp, str) or dp not in providers.keys()):
                     raise actions.BadRequest("default_provider must be one of " + ", ".join(providers.keys()) + ", or null")
+                permissions.check_settings(body)
+                inbox.check_settings(body)
                 for k, v in body.items():
                     db.set_setting(conn, k, v)
                 out = {"ok": True}

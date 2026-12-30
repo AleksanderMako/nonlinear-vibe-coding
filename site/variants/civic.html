@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A Claude Code session archive you control | Freehold</title>
+  <meta name="description" content="Open your Claude Code history offline in SQLite. Keep a searchable record you can inspect independently of Freehold.">
+  <meta property="og:title" content="A Claude Code session archive you control | Freehold">
+  <meta property="og:description" content="Open your Claude Code history offline in SQLite. Keep a searchable record you can inspect independently of Freehold.">
+  <meta property="og:site_name" content="Freehold">
+  <meta name="theme-color" content="#152326">
+  <meta property="og:type" content="website">
+  <link rel="stylesheet" href="variants.css">
+  <script defer src="waitlist.js"></script>
+</head>
+<body class="civic" id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast wrap">
+  <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span>Freehold</a>
+  <nav aria-label="Main navigation"><a class="section-link" href="#proof">Your archive</a><a href="#email">Join the waitlist ↗</a></nav>
+</header>
+<main class="wrap" id="main">
+  <div class="hero">
+    <section aria-labelledby="headline">
+      <p class="small kicker">A local Claude Code session archive</p>
+      <h1 id="headline">An archive you can read <em>without us.</em></h1>
+      <p class="dek">If you stopped using Freehold tomorrow, who would decide whether you could still read yesterday’s work? You would. The file is already on your Mac.</p>
+      <p class="product">Freehold captures Claude Code prompts, replies, tool results, and reported token usage in SQLite. Open the archive offline in a database reader of your choice.</p>
+      <form class="join" method="post">
+        <label for="email">Email me when Freehold launches</label>
+        <div class="fields"><input type="email" id="email" name="email" autocomplete="email" required placeholder="you@example.com" aria-describedby="signup-note"><button type="submit" disabled>Join the waitlist →</button></div>
+        <input type="hidden" name="tag" value="freehold-site">
+        <p class="hint" id="signup-note" role="status">Preview form · Release list pending setup.</p>
+        <noscript><p class="hint">Enable JavaScript to try the preview form.</p></noscript>
+      </form>
+    </section>
+    <figure class="window">
+      <figcaption class="small">One-session sample · SQLite</figcaption>
+      <div class="console">
+        <code>$ sqlite3 orders-sample.sqlite</code>
+        <pre>sqlite&gt; SELECT text
+   ...&gt; FROM excerpt
+   ...&gt; WHERE role = 'reply';</pre>
+        <blockquote><code>The integer conversion dropped the first zero. Reading the ZIP code as text preserves 02139.</code></blockquote>
+      </div>
+      <div class="terminal-foot"><a class="sample-link" href="orders-sample.sqlite" download>Download sample database ↓</a></div>
+    </figure>
+  </div>
+  <section class="proof" id="proof">
+    <h2>You set the terms of access.</h2>
+    <div><p>Freehold reads the transcripts Claude Code writes to disk. Once it captures a session, you can still look up the exchange after the original file disappears. You hold the database and its backups.</p>
+    <p>Reading a captured reply takes no model call. When you choose to ask a new question or branch from a passage, Freehold runs your installed Claude Code CLI.</p></div>
+  </section>
+  <details><summary>The idea behind this page</summary>
+    <p>Civic republicanism describes freedom as independence from another’s arbitrary power. For a session archive, our test is whether the vendor has to keep granting you access. Try opening the sample in SQLite and checking the reply for yourself. <a href="https://plato.stanford.edu/entries/republicanism/">Stanford Encyclopedia of Philosophy, “Republicanism”</a></p>
+  </details>
+</main>
+<footer class="wrap"><span>Compare landing pages</span>
+  <nav aria-label="Landing page variants"><a href="locke.html">Daybook</a> <a href="civic.html" aria-current="page">Freehold</a> <a href="paine.html">Back Issue</a></nav>
+</footer>
+</body>
+</html>
